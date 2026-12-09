@@ -279,3 +279,65 @@ def test_9_regenerate_assistant_response(auth_client, monkeypatch):
     )
     assert regen_res.status_code == 200
     assert "Regenerated" in regen_res.text
+
+
+def test_10_read_source_file_security_and_secret_scrubbing(monkeypatch, tmp_path):
+    """Ensure read_source_file prevents traversal, restricts local fallback, and scrubs secrets."""
+    import asyncio
+    from unittest.mock import AsyncMock
+    from app.config import settings
+
+    # Create a secret file outside services/payments and a demo file inside services/payments
+    secret_file = tmp_path / ".env"
+    secret_file.write_text("GEMINI_API_KEY=AIzaSyDummyKey1234567890123456789012345\n", encoding="utf-8")
+    outside_file = tmp_path / "outside.txt"
+    outside_file.write_text("secret-outside", encoding="utf-8")
+    payments_dir = tmp_path / "services" / "payments"
+    payments_dir.mkdir(parents=True)
+    (payments_dir / "app.py").write_text("OK = True\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "PROJECT_ROOT", tmp_path)
+
+    # 1. Traversal and sensitive dotfiles are rejected
+    for bad_path in ["../../.env", ".env", ".env.local", ".envrc", ".git/config", "services/payments/../../outside.txt"]:
+        with pytest.raises(ValueError):
+            asyncio.run(AssistantTools.read_source_file("demo-user", "demo-org/payment-service", bad_path))
+
+    # 2. Demo repo cannot read local files outside services/payments
+    with pytest.raises(FileNotFoundError):
+        asyncio.run(AssistantTools.read_source_file("demo-user", "demo-org/payment-service", "outside.txt"))
+
+    # 3. Live repo containing 'payment' in slug does not read local filesystem
+    monkeypatch.setattr(AssistantTools, "_verify_authorization", lambda u, r: None)
+    monkeypatch.setattr("app.services.assistant_tools.db.get_github_account", lambda u: {"access_token": "gho_test"})
+
+    class FakeResponse:
+        status_code = 200
+        text = "REMOTE_FILE = True"
+
+    fake_get = AsyncMock(return_value=FakeResponse())
+    monkeypatch.setattr("app.services.assistant_tools.httpx.AsyncClient.get", fake_get)
+    res = asyncio.run(AssistantTools.read_source_file("u1", "my-org/payment-api", "services/payments/app.py"))
+    assert "REMOTE_FILE = True" in res["content"]
+    assert fake_get.await_count == 1
+
+    # 4. Secret scrubber masks Gemini keys, AWS keys, DB URIs, and unquoted .env assignments
+    raw_secrets = "\n".join([
+        "AIzaSyDummyKey1234567890123456789012345",
+        "AKIAIOSFODNN7EXAMPLE",
+        "postgres://admin:supersecretpass@db.example.com:5432/prod",
+        "GEMINI_API_KEY=unquoted_gemini_secret_99",
+        "SECRET_KEY=unquoted_secret_key_value_123",
+        "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    ])
+    scrubbed = scrub_secrets(raw_secrets)
+    for leaked in [
+        "AIzaSy",
+        "AKIAIOSFODNN7EXAMPLE",
+        "supersecretpass",
+        "unquoted_gemini_secret_99",
+        "unquoted_secret_key_value_123",
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    ]:
+        assert leaked not in scrubbed
+    assert scrubbed.count("[REDACTED_SECRET]") >= 6
+
