@@ -1,0 +1,126 @@
+name: ECWoC '27 Issue Welcome & Assignment Bot
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  welcome-new-issue:
+    name: Welcome New Issue Author
+    if: >-
+      github.event_name == 'issues' &&
+      github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post New Issue Welcome Comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const author = issue.user.login;
+
+            // Skip greeting yourself when you seed ECWoC issues as Project Admin
+            if (author.toLowerCase() === context.repo.owner.toLowerCase()) {
+              core.info('Skipping welcome comment for repository owner.');
+              return;
+            }
+
+            const body = [
+              `👋 Hey @${author}, welcome to **REGRAVA** and **Elite Coders Winter of Code 2027 (ECWoC '27)**!`,
+              ``,
+              `Thank you for taking the time to open this issue. Here is what happens next:`,
+              `- 🔍 Our Project Admin (@${context.repo.owner}) or a Mentor will review your report/proposal and apply the appropriate **ECWoC '27** labels (\`ECWoC27\`, \`Level 1\` / \`Level 2\` / \`Level 3\`).`,
+              `- 📖 Before claiming or implementing anything, please review our [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md) and confirm the behavior isn't already documented in \`README.md\` or \`PROJECT_BRAIN.md\`.`,
+              `- ✋ Remember: please wait for official assignment before submitting a Pull Request.`,
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body,
+            });
+
+  handle-assignment-request:
+    name: Respond to Issue Assignment Request
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request == null &&
+      github.event.issue.state == 'open' &&
+      github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Welcome & Respond to Contributor
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const comment = context.payload.comment;
+            const commenter = comment.user.login;
+            const commentText = comment.body || '';
+
+            // Do not trigger on Project Admin / repo owner replies
+            if (commenter.toLowerCase() === context.repo.owner.toLowerCase()) {
+              core.info('Skipping comment from repository owner.');
+              return;
+            }
+
+            // Match intentional assignment request phrases cleanly
+            const assignIntentRegex = /\b(assign(?:\s+(?:this|it))?(?:\s+to)?\s+me|can\s+i\s+(?:work\s+on|take|pick\s+up|claim|handle)|may\s+i\s+(?:work\s+on|take|claim)|i(?:'|’)?d\s+like\s+to\s+(?:work\s+on|take|claim)|want\s+to\s+(?:work\s+on|take|claim)|let\s+me\s+(?:work\s+on|take)|\/assign(?:-me)?)\b/i;
+
+            if (!assignIntentRegex.test(commentText)) {
+              core.info('Comment does not look like an assignment request. Skipping.');
+              return;
+            }
+
+            // Avoid replying more than once to the same contributor on the same issue
+            const marker = `<!-- ecwoc-welcome:${commenter.toLowerCase()} -->`;
+            const existingComments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                per_page: 100,
+              }
+            );
+            if (existingComments.some((c) => (c.body || '').includes(marker))) {
+              core.info(`Already responded to @${commenter} on issue #${issue.number}.`);
+              return;
+            }
+
+            let replyBody;
+            if (issue.assignees && issue.assignees.length > 0) {
+              const currentAssignees = issue.assignees.map((a) => `@${a.login}`).join(', ');
+              replyBody = [
+                marker,
+                `Hi @${commenter} 👋 Thanks for your interest in contributing to **REGRAVA (ECWoC '27)**!`,
+                ``,
+                `This issue is currently already assigned to ${currentAssignees}.`,
+                `Please explore other open, unassigned issues tagged \`ECWoC27\` or \`good first issue\` in our [Issues tab](https://github.com/${context.repo.owner}/${context.repo.repo}/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee) and request assignment there!`,
+              ].join('\n');
+            } else {
+              replyBody = [
+                marker,
+                `👋 Welcome @${commenter}! Thank you for volunteering to work on this issue for **ECWoC '27**.`,
+                ``,
+                `@${context.repo.owner} has been notified to review your request and assign this issue.`,
+                ``,
+                `**Quick Checklist while you wait for assignment:**`,
+                `1. Wait until this issue is officially **assigned to you** before opening a PR (unsolicited PRs are not accepted).`,
+                `2. Set up your fork and branch using our [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md) (\`feat/${issue.number}-...\`, \`fix/${issue.number}-...\`, etc.).`,
+                `3. Run \`pytest\` and \`npm test && npm run build\` locally before pushing, and include \`Closes #${issue.number}\` in your PR description.`,
+              ].join('\n');
+            }
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body: replyBody,
+            });
