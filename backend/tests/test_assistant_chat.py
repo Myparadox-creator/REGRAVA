@@ -298,12 +298,12 @@ def test_10_read_source_file_security_and_secret_scrubbing(monkeypatch, tmp_path
     monkeypatch.setattr(settings, "PROJECT_ROOT", tmp_path)
 
     # 1. Traversal and sensitive dotfiles are rejected
-    for bad_path in ["../../.env", ".env", ".env.local", ".git/config", "services/payments/../../outside.txt"]:
+    for bad_path in ["../../.env", ".env", ".env.local", ".envrc", ".git/config", "services/payments/../../outside.txt"]:
         with pytest.raises(ValueError):
             asyncio.run(AssistantTools.read_source_file("demo-user", "demo-org/payment-service", bad_path))
 
     # 2. Demo repo cannot read local files outside services/payments
-    with pytest.raises(ValueError):
+    with pytest.raises(FileNotFoundError):
         asyncio.run(AssistantTools.read_source_file("demo-user", "demo-org/payment-service", "outside.txt"))
 
     # 3. Live repo containing 'payment' in slug does not read local filesystem
@@ -327,6 +327,7 @@ def test_10_read_source_file_security_and_secret_scrubbing(monkeypatch, tmp_path
         "postgres://admin:supersecretpass@db.example.com:5432/prod",
         "GEMINI_API_KEY=unquoted_gemini_secret_99",
         "SECRET_KEY=unquoted_secret_key_value_123",
+        "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
     ])
     scrubbed = scrub_secrets(raw_secrets)
     for leaked in [
@@ -335,7 +336,8 @@ def test_10_read_source_file_security_and_secret_scrubbing(monkeypatch, tmp_path
         "supersecretpass",
         "unquoted_gemini_secret_99",
         "unquoted_secret_key_value_123",
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
     ]:
         assert leaked not in scrubbed
-    assert scrubbed.count("[REDACTED_SECRET]") >= 5
+    assert scrubbed.count("[REDACTED_SECRET]") >= 6
 

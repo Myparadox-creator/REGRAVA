@@ -23,7 +23,7 @@ SECRET_PATTERNS = [
     re.compile(r"(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s]+:[^@\s]+@[^\s'\"]+", re.IGNORECASE),
     re.compile(r"-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA )?PRIVATE KEY-----"),
     re.compile(r"(?:api[_-]?key|secret|password|bearer|auth[_-]?token)\s*[:=]\s*['\"]([^'\"]{8,})['\"]", re.IGNORECASE),
-    re.compile(r"(?:[A-Z0-9_]*(?:API[_-]?KEY|SECRET(?:[_-]?KEY)?|PASSWORD|TOKEN|PRIVATE[_-]?KEY))[ \t]*=[ \t]*['\"]?([^\s'\"]{8,})['\"]?", re.IGNORECASE),
+    re.compile(r"(?:[A-Z0-9_]*(?:API[_-]?KEY|SECRET(?:[_-]?KEY|[_-]?ACCESS[_-]?KEY)?|PASSWORD|TOKEN|PRIVATE[_-]?KEY))[ \t]*=[ \t]*['\"]?([^\s'\"]{8,})['\"]?", re.IGNORECASE),
 ]
 
 
@@ -211,7 +211,7 @@ class AssistantTools:
         if (
             not clean_path
             or ".." in normalized_parts
-            or any(part == ".env" or part.startswith(".env.") or part == ".git" for part in normalized_parts)
+            or any(part.startswith(".env") or part == ".git" for part in normalized_parts)
         ):
             raise ValueError(f"Invalid or forbidden file path: '{file_path}'.")
 
@@ -230,14 +230,12 @@ class AssistantTools:
                             "content": scrub_secrets(numbered),
                         }
 
-        # Check local files strictly for authorized demo repositories
+        # Check local files strictly for authorized payment demo repositories
         demo_repos = {r["full_name"].lower() for r in DEMO_REPOSITORIES}
-        if repo_full_name.lower() in demo_repos:
+        if repo_full_name.lower() in demo_repos and "payment" in repo_full_name.lower():
             payments_root = (settings.PROJECT_ROOT / "services" / "payments").resolve()
             p_view = (settings.PROJECT_ROOT / clean_path).resolve()
-            if not p_view.is_relative_to(payments_root):
-                raise ValueError(f"Invalid or forbidden file path: '{file_path}'.")
-            if p_view.exists() and p_view.is_file():
+            if p_view.is_relative_to(payments_root) and p_view.exists() and p_view.is_file():
                 raw = p_view.read_text(encoding="utf-8")
                 lines = raw.splitlines()[:max_lines]
                 numbered = "\n".join(f"{i+1:4d} | {line}" for i, line in enumerate(lines))
