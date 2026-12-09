@@ -5,6 +5,7 @@ pull request diffs, security findings, and test evidence with secret scrubbing.
 """
 
 import json
+from pathlib import PurePosixPath
 import re
 from typing import Dict, List, Optional, Any
 import httpx
@@ -17,8 +18,17 @@ from app.services.github_service import github_service, DEMO_REPOSITORIES, DEMO_
 SECRET_PATTERNS = [
     re.compile(r"sk[-_](?:live|test)[-_][0-9a-zA-Z]{24,}", re.IGNORECASE),
     re.compile(r"gh[pousr]_[0-9a-zA-Z]{36,}", re.IGNORECASE),
-    re.compile(r"-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA )?PRIVATE KEY-----"),
+    re.compile(r"AIza[0-9A-Za-z_-]{35}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(
+        r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqp)://[^:\s/@]+:[^@\s]+@[^\s]+",
+        re.IGNORECASE,
+    ),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     re.compile(r"(?:api[_-]?key|secret|password|bearer|auth[_-]?token)\s*[:=]\s*['\"]([^'\"]{8,})['\"]", re.IGNORECASE),
+    re.compile(
+        r"(?im)^[A-Z0-9_]*(?:API_KEY|SECRET(?:_KEY)?|PASSWORD|PASSWD|TOKEN|PRIVATE_KEY|CLIENT_SECRET)\s*=\s*[^\s#'\"]{6,}"
+    ),
 ]
 
 
@@ -195,13 +205,25 @@ class AssistantTools:
                 ]
         return []
 
+    @staticmethod
+    def _validate_file_path(file_path: str) -> str:
+        """Reject empty, traversal, and sensitive dotfile/git paths."""
+        normalized = file_path.strip().replace("\\", "/").lstrip("/")
+        if not normalized:
+            raise ValueError("File path is required.")
+        parts = PurePosixPath(normalized).parts
+        for part in parts:
+            if part == ".." or part == ".git" or part == ".env" or part.startswith(".env."):
+                raise ValueError(f"Access denied: unsafe or sensitive path '{file_path}'.")
+        return normalized
+
     @classmethod
     async def read_source_file(
         cls, user_id: str, repo_full_name: str, file_path: str, ref: str = "main", max_lines: int = 150
     ) -> Dict[str, Any]:
         """Read repository source file at a given ref/commit with numbered lines and secret scrubbing."""
         cls._verify_authorization(user_id, repo_full_name)
-        clean_path = file_path.strip().lstrip("/")
+        clean_path = cls._validate_file_path(file_path)
 
         # Check demo data
         if repo_full_name in DEMO_PULL_REQUESTS:
@@ -218,9 +240,13 @@ class AssistantTools:
                             "content": scrub_secrets(numbered),
                         }
 
-        # Check local files if in demo project
-        if "payment" in repo_full_name.lower():
-            p_view = settings.PROJECT_ROOT / clean_path
+        # Check local files strictly for configured demo repositories inside services/payments
+        demo_repos = {r["full_name"].lower() for r in DEMO_REPOSITORIES}
+        if repo_full_name.lower() in demo_repos:
+            demo_root = (settings.PROJECT_ROOT / "services" / "payments").resolve()
+            p_view = (settings.PROJECT_ROOT / clean_path).resolve()
+            if not p_view.is_relative_to(demo_root):
+                raise ValueError(f"Access denied: path '{file_path}' is outside the demo service directory.")
             if p_view.exists() and p_view.is_file():
                 raw = p_view.read_text(encoding="utf-8")
                 lines = raw.splitlines()[:max_lines]

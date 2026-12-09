@@ -279,3 +279,74 @@ def test_9_regenerate_assistant_response(auth_client, monkeypatch):
     )
     assert regen_res.status_code == 200
     assert "Regenerated" in regen_res.text
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "../backend/.env",
+        "services/payments/../../README.md",
+        ".env",
+        "services/payments/.env.local",
+        ".git/config",
+        "services/payments/.git/HEAD",
+        "backend/app/config.py",
+    ],
+)
+@pytest.mark.anyio
+async def test_10_read_source_file_rejects_traversal_and_sensitive_paths(bad_path):
+    """Verify path traversal, dotfiles, and paths outside services/payments are rejected."""
+    with pytest.raises(ValueError):
+        await AssistantTools.read_source_file("demo_user", "demo-org/payment-service", bad_path)
+
+
+@pytest.mark.anyio
+async def test_11_live_payment_repo_uses_github_not_local_disk(monkeypatch):
+    """Verify a live repo containing 'payment' in its name never falls back to local disk."""
+    monkeypatch.setattr(db, "check_repo_access", lambda _u, _r: True)
+    monkeypatch.setattr(db, "get_github_account", lambda _u: {"access_token": "gho_testtoken"})
+
+    called_urls: List[str] = []
+
+    class FakeResponse:
+        status_code = 200
+        text = "def remote_handler():\n    return 'from-github'\n"
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            called_urls.append(url)
+            return FakeResponse()
+
+    monkeypatch.setattr("app.services.assistant_tools.httpx.AsyncClient", FakeAsyncClient)
+
+    result = await AssistantTools.read_source_file(
+        "user-1", "my-org/payment-api", "services/payments/routes.py", ref="main"
+    )
+    assert len(called_urls) == 1
+    assert "repos/my-org/payment-api/contents/services/payments/routes.py" in called_urls[0]
+    assert "from-github" in result["content"]
+
+
+def test_12_scrub_secrets_masks_gemini_aws_uris_and_unquoted_env():
+    """Verify scrub_secrets masks Gemini keys, AWS keys, DB URIs with passwords, and unquoted .env secrets."""
+    sample = (
+        "GEMINI_API_KEY=AIzaSyDummyKeyValue1234567890abcdefghijk\n"
+        "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n"
+        "DATABASE_URL=postgresql://admin:s3cr3tPass@db.example.com:5432/prod\n"
+        "SECRET_KEY=super_unquoted_secret_value_123\n"
+    )
+    scrubbed = scrub_secrets(sample)
+    assert "AIzaSy" not in scrubbed
+    assert "AKIAIOSFODNN7EXAMPLE" not in scrubbed
+    assert "s3cr3tPass" not in scrubbed
+    assert "super_unquoted_secret_value_123" not in scrubbed
+    assert scrubbed.count("[REDACTED_SECRET]") >= 4
