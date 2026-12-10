@@ -49,6 +49,7 @@ import {
   updateRepoReviewSettings,
   updateFindingLifecycleStatus,
 } from './services/api';
+import { applyRepoSelection, RepoSelectionSource } from './utils/repoSelection';
 
 const VALID_TABS = ['overview', 'security', 'repos', 'pulls', 'issues', 'findings', 'assistant', 'history', 'settings'];
 
@@ -423,15 +424,26 @@ export function App() {
     }
   };
 
+  const handleSelectRepoForSource = async (
+    repo: RepositoryItem,
+    source: RepoSelectionSource
+  ) => {
+    await applyRepoSelection(source, repo, {
+      setSelectedRepo,
+      fetchRepoPullRequests: (targetRepo) =>
+        fetchRepoPullRequests(targetRepo.owner, targetRepo.name),
+      setPullRequests,
+      setCurrentTab,
+      onError: (message) => setAppError(message),
+    });
+  };
+
   const handleSelectRepo = async (repo: RepositoryItem) => {
-    setSelectedRepo(repo);
-    try {
-      const pulls = await fetchRepoPullRequests(repo.owner, repo.name);
-      setPullRequests(pulls);
-      setCurrentTab('pulls');
-    } catch (err: any) {
-      setAppError(err.message || 'Failed to fetch PRs for repository');
-    }
+    await handleSelectRepoForSource(repo, 'repos');
+  };
+
+  const handleSelectIssueRepo = (repo: RepositoryItem) => {
+    void handleSelectRepoForSource(repo, 'issues');
   };
 
   const handleAnalyzeSecurityForRepo = (repoFullName: string) => {
@@ -614,7 +626,7 @@ export function App() {
             <IssuesPage
               repositories={repositories}
               selectedRepo={selectedRepo}
-              onSelectRepo={handleSelectRepo}
+              onSelectRepo={handleSelectIssueRepo}
             />
           )}
 
