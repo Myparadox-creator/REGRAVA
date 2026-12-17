@@ -345,29 +345,27 @@ GITHUB_FRONTEND_URL=http://localhost:5173
 REGRAVA includes an automated test suite covering all AST parsers, contract diffing, security analyzers, and API endpoints:
 
 ```bash
-# Run 38 Backend Pytest Tests
+# Run 86 Backend Pytest Tests (across 15 modules)
 cd backend
 python -m pytest -v
 ```
 
 ```
-tests/test_api_endpoints.py::test_health_endpoint                     PASSED [  2%]
-tests/test_auth_and_sessions.py::test_demo_login_and_session_cookie   PASSED [ 18%]
-tests/test_security_analyzer.py::test_secret_scanning_and_redaction   PASSED [ 76%]
-tests/test_security_analyzer.py::test_sql_injection_detection         PASSED [ 78%]
-tests/test_security_analyzer.py::test_command_injection_detection     PASSED [ 81%]
-tests/test_security_analyzer.py::test_xss_detection                   PASSED [ 84%]
-tests/test_security_analyzer.py::test_missing_resource_ownership_check PASSED [ 86%]
-tests/test_security_analyzer.py::test_path_traversal_detection        PASSED [ 89%]
-tests/test_security_analyzer.py::test_ssrf_detection                  PASSED [ 92%]
-tests/test_security_analyzer.py::test_insecure_cors_detection         PASSED [ 94%]
-tests/test_typescript_parser.py::test_typescript_ast_property_access  PASSED [ 97%]
-tests/test_pr_analysis.py::test_analyze_pr_endpoint                   PASSED [100%]
-======================= 38 passed, 11 warnings in 3.86s =======================
+tests/test_api_endpoints.py::test_health_endpoint                      PASSED [  6%]
+tests/test_auth_and_sessions.py::test_demo_login_and_session_cookie    PASSED [ 25%]
+tests/test_github_pr_reviewer.py::test_11_strix_style_review_format_and_pinned_summary PASSED [ 53%]
+tests/test_issue_sentinel.py::test_1_extract_claims                    PASSED [ 56%]
+tests/test_security_analyzer.py::test_secret_scanning_and_redaction    PASSED [ 82%]
+tests/test_security_analyzer.py::test_sql_injection_detection          PASSED [ 84%]
+tests/test_security_analyzer.py::test_command_injection_detection      PASSED [ 86%]
+tests/test_security_analyzer.py::test_xss_detection                    PASSED [ 88%]
+tests/test_typescript_parser.py::test_typescript_ast_property_access   PASSED [ 98%]
+tests/test_pr_analysis.py::test_analyze_pr_endpoint                    PASSED [100%]
+======================= 86 tests collected across 15 modules =======================
 ```
 
 ```bash
-# Run Frontend Tests & Production Build
+# Run Frontend Tests (2 Vitest Tests) & Production Build
 cd frontend
 npm test -- --run
 npm run build
@@ -416,7 +414,7 @@ jobs:
 
       - name: Run REGRAVA Scan
         run: |
-          python -m backend.app.cli --repo . --base origin/${{ github.base_ref }} --head HEAD --fail-on high
+          cd backend && python -m app.cli analyze --repo .. --base origin/${{ github.base_ref }} --head HEAD --fail-on high
 ```
 
 <br/>
@@ -443,30 +441,55 @@ jobs:
 ```
 REGRAVA/
 ├── backend/                        # FastAPI Application & Analysis Engine
+│   ├── main.py                     # Vercel Serverless ASGI Entrypoint
 │   ├── app/
 │   │   ├── analyzer/               # Deterministic Analyzers
 │   │   │   ├── security_analyzer.py# 7 Security Categories
 │   │   │   ├── contract_comparator.py# Pydantic Base vs Head Diff
 │   │   │   ├── typescript_parser.py# TypeScript Compiler API Bridge
 │   │   │   └── test_evidence.py    # Test Coverage Discovery
-│   │   ├── api/                    # REST Endpoints (Auth, PRs, Repos)
+│   │   ├── api/                    # REST Endpoints
+│   │   │   ├── assistant.py        # REVA AI Assistant Endpoints
+│   │   │   ├── github_reviews.py   # Native GitHub PR Reviewer & Webhooks
+│   │   │   ├── issues.py           # Issue Sentinel Triage Endpoints
+│   │   │   └── ...                 # Auth, Analysis, Pull Requests, Security, Health
 │   │   ├── db/session_db.py        # SQLite Local Persistence (regrava.db)
-│   │   ├── services/               # GitHub Service & PR Analysis Service
-│   │   └── main.py                 # Application Entry Point
-│   └── tests/                      # 38 Automated Backend Tests
+│   │   ├── services/               # Core Business Logic
+│   │   │   ├── assistant_service.py# REVA AI Assistant Context & Streaming
+│   │   │   ├── assistant_tools.py  # REVA Read-Only Repository Tools
+│   │   │   ├── llm_provider.py     # Multi-Provider LLM Abstraction
+│   │   │   ├── issue_verifier_service.py # Issue Sentinel AST Grounding
+│   │   │   ├── issue_action_service.py   # Issue Sentinel GitHub Triage Actions
+│   │   │   ├── regrava_review_service.py # Native GitHub PR Reviewer Orchestrator
+│   │   │   ├── review_formatter.py       # Two-Tier PR & Inline Comment Formatter
+│   │   │   └── review_publisher_service.py # Dual-Token GitHub Review Publisher
+│   │   ├── cli.py                  # RepoSentinel CLI Entrypoint
+│   │   └── main.py                 # FastAPI Application Setup
+│   └── tests/                      # 86 Automated Backend Tests (15 modules)
 ├── frontend/                       # Modern React + Vite Dashboard
 │   ├── src/
-│   │   ├── components/             # Header, Sidebar, FindingDetailModal
-│   │   ├── pages/                  # Overview, Repos, PullRequests, Findings, Settings, Auth
+│   │   ├── components/             # Header, Sidebar, Modals
+│   │   ├── pages/                  # Overview, Repos, PullRequests, Findings, Issues, AIAssistant, Settings, Auth
 │   │   ├── services/api.ts         # Typed API Client
-│   │   └── types/index.ts          # Domain Models & Finding Types
+│   │   ├── types/index.ts          # Domain Models & Finding Types
+│   │   └── App.test.ts             # 2 Vitest Unit Tests
 ├── services/payments/              # Live Testing Scenario & Consumer Components
 │   ├── models.py                   # PaymentResponse Pydantic Model
 │   ├── routes.py                   # Payment Gateway Routes (SQLi, Secrets, Path Traversal)
 │   └── PaymentView.tsx             # React Consumer Component (Contract Regression + XSS)
 ├── analyzer_ts/                    # TypeScript AST Subprocess Analyzer
-└── docs/                           # Threat Model & Supported Patterns
+├── docs/                           # Threat Model & Supported Patterns
+├── CONTRIBUTING.md                 # Contributor & ECWoC '27 Guidelines
+└── vercel.json                     # Vercel Multi-Service Deployment Config
 ```
+
+<br/>
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome! If you are participating in **ECWoC '27** (or contributing to REGRAVA for the first time), please read our [Contribution Guidelines](CONTRIBUTING.md) before claiming an issue or submitting changes.
 
 <br/>
 
