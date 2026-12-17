@@ -34,7 +34,7 @@ flowchart TD
     end
 
     subgraph Serverless["Edge / Serverless Boundary (Vercel)"]
-        Rewrite["Vercel Edge Rewrite (/api/* -> api/main.py)"]
+        Rewrite["Vercel Rewrite (/api/:path* -> backend/main.py)"]
         AST_Engine["Python 3.12 FastAPI ASGI Runtime"]
     end
 
@@ -107,21 +107,21 @@ REGRAVA inspects repository source code and active pull request diffs across 7 d
 ### 4.1 Cross-Boundary Contract Regression Comparator
 * **Problem**: Backend engineers frequently rename or remove fields in API schemas. TypeScript clients silently fail when accessing `response.data.<old_field>`.
 * **Solution**:
-  1. [`python_parser.py`](file:///C:/Users/ASUS/.gemini/antigravity/scratch/reposentinel/backend/app/analyzer/python_parser.py) parses Pydantic models from base and head branches, extracting exact field definitions, types, and defaults.
-  2. [`typescript_parser.py`](file:///C:/Users/ASUS/.gemini/antigravity/scratch/reposentinel/backend/app/analyzer/typescript_parser.py) scans connected frontend repositories for API client calls (`api.get('/users')`), type interfaces, and JSX component prop usage.
-  3. [`contract_comparator.py`](file:///C:/Users/ASUS/.gemini/antigravity/scratch/reposentinel/backend/app/analyzer/contract_comparator.py) computes schema deltas: `fields_added`, `fields_removed`, `type_changed`, and maps direct consumer impacts.
+  1. [`python_parser.py`](backend/app/analyzer/python_parser.py) parses Pydantic models from base and head branches, extracting exact field definitions, types, and defaults.
+  2. [`typescript_parser.py`](backend/app/analyzer/typescript_parser.py) scans connected frontend repositories for API client calls (`api.get('/users')`), type interfaces, and JSX component prop usage.
+  3. [`contract_comparator.py`](backend/app/analyzer/contract_comparator.py) computes schema deltas: `fields_added`, `fields_removed`, `type_changed`, and maps direct consumer impacts.
 
 ### 4.2 Test Evidence & Automated Synthesis
-* [`test_evidence.py`](file:///C:/Users/ASUS/.gemini/antigravity/scratch/reposentinel/backend/app/analyzer/test_evidence.py) evaluates whether a modified endpoint or contract field has dedicated assertions in the test suite (`tests/` or `__tests__/`).
+* [`test_evidence.py`](backend/app/analyzer/test_evidence.py) evaluates whether a modified endpoint or contract field has dedicated assertions in the test suite (`tests/` or `__tests__/`).
 * If no test is detected, the engine flags a **Test Evidence Gap** and synthesizes a verified test snippet (e.g., Vitest contract assertion or pytest integration test) in the finding details.
 
 ### 4.3 AI Review Auditor & Prompt Steering
-* **AI Review Auditor** ([`ai_auditor.py`](file:///C:/Users/ASUS/.gemini/antigravity/scratch/reposentinel/backend/app/analyzer/ai_auditor.py)): Ingests comments left on pull requests by AI review bots (e.g., CodeRabbit, Copilot). Validates each comment against deterministic AST evidence, categorizing comments as:
+* **AI Review Auditor** ([`ai_auditor.py`](backend/app/analyzer/ai_auditor.py)): Ingests comments left on pull requests by AI review bots (e.g., CodeRabbit, Copilot). Validates each comment against deterministic AST evidence, categorizing comments as:
   * `verified_valid`: Confirmed by AST fact.
   * `hallucination_false_positive`: Debunked by compiler AST facts.
   * `contract_regression`: AI proposed a fix that would break consumer code.
   * `noise`: Low-value stylistic nitpick.
-* **Prompt Steering Generator** ([`prompt_generator.py`](file:///C:/Users/ASUS/.gemini/antigravity/scratch/reposentinel/backend/app/analyzer/prompt_generator.py)): Produces surgically tailored prompts with **Strict Negative Constraints** for developer AI agents (Cursor Composer, Claude Code, GitHub Copilot) to repair the issue without inducing secondary regressions.
+* **Prompt Steering Generator** ([`prompt_generator.py`](backend/app/analyzer/prompt_generator.py)): Produces surgically tailored prompts with **Strict Negative Constraints** for developer AI agents (Cursor Composer, Claude Code, GitHub Copilot) to repair the issue without inducing secondary regressions.
 
 ### 4.4 Fleet Security Posture & Health Grading
 * Evaluates all authorized repositories across the fleet.
@@ -153,7 +153,7 @@ REGRAVA inspects repository source code and active pull request diffs across 7 d
 * **Identity**: **REVA** (REGRAVA Evidence-based Vulnerability & Architecture Assistant) is the native intelligent conversational developer companion inside REGRAVA (inspired by modern developer AI tools like ChatGPT, Claude, and Antigravity) while preserving the Obsidian Black visual identity.
 * **Multi-Provider LLM Abstraction**:
   - Abstract base interface (`BaseLLMProvider`) supporting streaming and non-streaming responses via native REST Server-Sent Events (SSE).
-  - Primary provider: Google Gemini API (`gemini-2.0-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`) using low-latency SSE streaming.
+  - Primary provider: Google Gemini API (`gemini-1.5-flash` default, `gemini-1.5-pro`) using low-latency SSE streaming.
   - Pluggable extensions for OpenAI (`gpt-4o`) and Anthropic (`claude-3-5-sonnet`).
   - Dynamic in-app API key configuration with server-side credential isolation.
 * **Controlled Read-Only Repository Tools (`AssistantTools`)**:
@@ -209,15 +209,20 @@ REGRAVA inspects repository source code and active pull request diffs across 7 d
 ## 6. Directory Structure & Key Files
 
 ```
-reposentinel/
+REGRAVA/
 ├── .github/
 │   └── workflows/
+│       ├── ecwoc-welcome.yml         # ECWoC '27 contributor welcome workflow
 │       └── reposentinel.yml          # GitHub Actions CI for PR scanning
+├── analyzer_ts/                      # TypeScript Compiler AST subprocess analyzer
 ├── backend/
+│   ├── main.py                       # Vercel Serverless ASGI entrypoint (main:app)
 │   ├── app/
 │   │   ├── analyzer/                 # Deterministic AST Analyzers
 │   │   │   ├── ai_auditor.py         # Audits third-party AI bot review comments
 │   │   │   ├── contract_comparator.py# Compares Pydantic vs TypeScript schema deltas
+│   │   │   ├── contract_extractor.py # Extracts API contracts from source files
+│   │   │   ├── dependency_analyzer.py# Supply chain & dependency manifest analyzer
 │   │   │   ├── git_reader.py         # Unified diff parser & line mapper
 │   │   │   ├── prompt_generator.py   # AI prompt steering with negative constraints
 │   │   │   ├── python_parser.py      # Python AST schema and route extractor
@@ -231,8 +236,11 @@ reposentinel/
 │   │   │   ├── analysis.py           # /api/analysis/pr, /api/analysis/history
 │   │   │   ├── assistant.py          # /api/assistant/chat, /stream, /conversations, /providers
 │   │   │   ├── auth.py               # /api/auth/google, /api/auth/github, /api/auth/me
+│   │   │   ├── demo.py               # /api/demo scenarios
 │   │   │   ├── github_reviews.py     # /api/repos/.../pulls/.../review & /api/webhooks/github
 │   │   │   ├── health.py             # /api/health
+│   │   │   ├── issues.py             # /api/issues Issue Sentinel triage endpoints
+│   │   │   ├── pull_requests.py      # /api/pulls PR listing & diff endpoints
 │   │   │   └── security.py           # /api/security/posture, /api/security/audit
 │   │   ├── db/
 │   │   │   └── session_db.py         # SQLite database, token revocation, review jobs & conversations
@@ -246,19 +254,24 @@ reposentinel/
 │   │   │   ├── assistant_service.py  # AI Assistant context aggregator, anti-injection & streaming
 │   │   │   ├── assistant_tools.py    # Controlled read-only repository tools with secret redaction
 │   │   │   ├── auth_service.py       # Dual-layer session & OAuth logic
-│   │   │   ├── finding_lifecycle_service.py # Tracks findings across PR commits
-│   │   │   ├── github_app_auth_service.py   # GitHub App JWT & installation token manager
+│   │   │   ├── github_app_service.py # GitHub App JWT & installation token manager
 │   │   │   ├── github_service.py     # GitHub API connector & token manager
 │   │   │   ├── github_webhook_service.py    # Webhook signature validation & event handler
+│   │   │   ├── issue_action_service.py      # Issue Sentinel GitHub comment & close/reopen actions
+│   │   │   ├── issue_verifier_service.py    # Issue Sentinel AST & file-tree grounding verifier
 │   │   │   ├── llm_provider.py       # Provider abstraction (Gemini, OpenAI, Anthropic)
+│   │   │   ├── pr_analysis_service.py       # GitHub PR analysis orchestration
 │   │   │   ├── pull_request_diff_service.py # Diffs, file filtering & context retrieval
 │   │   │   ├── regrava_review_service.py    # Orchestrates end-to-end review lifecycle
+│   │   │   ├── review_deduplication_service.py # Commit & fingerprint deduplication
 │   │   │   ├── review_formatter.py   # Two-tier Strix-style PR & inline markdown formatter
+│   │   │   ├── review_lifecycle_service.py  # Tracks findings across PR commits
 │   │   │   ├── review_publisher_service.py  # Dual-token GitHub API review publisher
 │   │   │   └── security_posture_service.py  # Fleet health & compliance scoring
+│   │   ├── cli.py                    # RepoSentinel CLI entrypoint
 │   │   ├── config.py                 # Application settings & environment variables
 │   │   └── main.py                   # ASGI application setup & router mounting
-│   ├── tests/                        # 76 Pytest Test Cases
+│   ├── tests/                        # 86 Pytest Test Cases (15 Modules)
 │   │   ├── test_ai_auditor.py
 │   │   ├── test_api_endpoints.py
 │   │   ├── test_assistant_chat.py    # 9 tests: provider status, streaming, tools, anti-injection
@@ -266,6 +279,7 @@ reposentinel/
 │   │   ├── test_contract_comparator.py
 │   │   ├── test_git_reader.py
 │   │   ├── test_github_pr_reviewer.py# 13 tests: Strix layout, dual-token, webhooks, lifecycle
+│   │   ├── test_issue_sentinel.py    # Issue Sentinel grounding, actions & endpoints
 │   │   ├── test_pr_analysis.py
 │   │   ├── test_prompt_generator.py
 │   │   ├── test_python_parser.py
@@ -287,6 +301,7 @@ reposentinel/
 │   │   │   ├── AnalysisHistoryPage.tsx   # Historical scan audit logs
 │   │   │   ├── AuthPage.tsx          # Landing page, AST visualizer & sign-in
 │   │   │   ├── FindingsPage.tsx      # Multi-faceted finding triage center
+│   │   │   ├── IssuesPage.tsx        # Issue Sentinel autonomous triage dashboard
 │   │   │   ├── OverviewPage.tsx      # Platform overview & quick scan launcher
 │   │   │   ├── PullRequestsPage.tsx  # PR diff inspector & contract delta viewer
 │   │   │   ├── RepositoriesPage.tsx  # Connected repository manager
@@ -296,17 +311,19 @@ reposentinel/
 │   │   │   └── api.ts                # Frontend Axios/Fetch client
 │   │   ├── types/
 │   │   │   └── index.ts              # TypeScript interface definitions
+│   │   ├── App.test.ts               # 2 Vitest unit tests
 │   │   ├── App.tsx                   # Main root view & mobile state container
 │   │   ├── index.css                 # Obsidian dark theme, animations & safe areas
 │   │   └── main.tsx                  # React DOM root mounting
 │   ├── package.json
 │   ├── tsconfig.json
 │   └── vite.config.ts
+├── docs/                             # Architecture, security & pattern docs
 ├── examples/                         # Verified benchmark demo projects
 │   └── demo_project/                 # Demonstrates real cross-repo contract breaks
-├── api/                              # Vercel Serverless Function Bridge
-│   └── main.py                       # Top-level ASGI redirect to backend/app/main.py
-├── vercel.json                       # Vercel deployment routes & builds
+├── services/payments/                # Live benchmark scenario & consumer components
+├── CONTRIBUTING.md                   # Contributor & ECWoC '27 guidelines
+├── vercel.json                       # Vercel multi-service deployment & rewrites
 └── PROJECT_BRAIN.md                  # This document
 ```
 
@@ -498,9 +515,10 @@ The entire REGRAVA frontend is engineered to render cleanly on touchscreens and 
   $env:PYTHONPATH="."  # Windows PowerShell
   pytest tests -v
   ```
-* **Frontend Type-Check & Build Verification**:
+* **Frontend Unit Tests (2 Vitest tests), Type-Check & Build Verification**:
   ```bash
   cd frontend
+  npm test -- --run
   npm run build
   ```
 
@@ -508,12 +526,12 @@ The entire REGRAVA frontend is engineered to render cleanly on touchscreens and 
 
 ## 11. Vercel Serverless Deployment Architecture
 
-REGRAVA is deployed on Vercel as a hybrid application:
-* **Static Assets**: Frontend is built via `npm run build` into `frontend/dist`.
-* **Serverless Functions**: API requests under `/api/(.*)` route to `api/main.py`.
+REGRAVA is deployed on Vercel as a multi-service application configured in `vercel.json`:
+* **Frontend Service (`frontend`)**: Root `frontend`, Vite framework, built via `npm run build` into `frontend/dist` (serves `/(.*)`).
+* **Backend Service (`backend`)**: Root `backend`, FastAPI framework, entrypoint `main:app` (`backend/main.py`), handling `/api/:path*` rewrites.
 
 ### Critical Vercel AST Rules
-* **`[PYTHON_HANDLER_NOT_FOUND]` Prevention**: Vercel's Python AST parser (`@vercel/python-analysis`) inspects top-level statements for `app = ...` using Rust. Statements nested inside `try/except` blocks are ignored by the parser. Therefore, `api/main.py` explicitly instantiates `app = FastAPI()` at the module top level before delegating to `backend/app/main.py`.
+* **`[PYTHON_HANDLER_NOT_FOUND]` Prevention**: Vercel's Python AST parser (`@vercel/python-analysis`) inspects top-level statements for `app = ...` using Rust. Statements nested inside `try/except` blocks are ignored by the parser. Therefore, `backend/main.py` explicitly instantiates `app = FastAPI(title="REGRAVA API")` at the module top level before delegating to `app.main:app` (`backend/app/main.py`).
 * **Python 3.12 Annotation Resolution**: Class type annotations (e.g. `comparison: Any`) are evaluated at import time in Python 3.12. All services include `from __future__ import annotations` and explicit imports to prevent runtime `NameError` crashes during cold starts.
 
 ---
