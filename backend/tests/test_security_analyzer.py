@@ -9,6 +9,8 @@ Validates detection and evidence generation for:
 - Insecure CORS policies
 """
 
+import pytest
+
 from app.analyzer.security_analyzer import SecurityAnalyzer
 from app.models.finding import FindingCategory, Severity
 
@@ -185,3 +187,53 @@ cryptography<=40.0.0
     findings_vuln = analyzer.analyze_file("requirements.txt", vuln_reqs)
     dep_vuln = [f for f in findings_vuln if f.category == FindingCategory.DEPENDENCY]
     assert len(dep_vuln) == 3
+
+
+def _dynamic_execution_symbols(code):
+    findings = SecurityAnalyzer().analyze_file("backend/loader.py", code)
+    return [f.changed_file.symbol for f in findings if f.id.startswith("SEC-DYN")]
+
+
+@pytest.mark.parametrize("code, symbol", [
+    ("eval(expr)", "eval"),
+    ("exec(source)", "exec"),
+    ("import builtins\nbuiltins.eval(expr)", "eval"),
+    ("import pickle\npickle.loads(data)", "pickle.loads"),
+    ("import pickle\npickle.load(f)", "pickle.load"),
+    ("import _pickle\n_pickle.loads(data)", "pickle.loads"),
+    ("import marshal\nmarshal.loads(data)", "marshal.loads"),
+    ("import marshal\nmarshal.load(f)", "marshal.load"),
+    ("import shelve\nshelve.open(path)", "shelve.open"),
+    ("import cloudpickle\ncloudpickle.loads(data)", "cloudpickle.loads"),
+    # The same functions under an imported name
+    ("import pickle as p\np.loads(data)", "pickle.loads"),
+    ("from pickle import loads\nloads(data)", "pickle.loads"),
+    ("from pickle import load as read\nread(f)", "pickle.load"),
+    ("from pickle import *\nloads(data)", "pickle.loads"),
+    # yaml.load is only safe with an explicit safe loader
+    ("import yaml\nyaml.load(data)", "yaml.load"),
+    ("import yaml\nyaml.load(data, Loader=yaml.Loader)", "yaml.load"),
+    ("import yaml\nyaml.load(data, yaml.FullLoader)", "yaml.load"),
+    ("import yaml\nyaml.unsafe_load(data)", "yaml.unsafe_load"),
+])
+def test_dynamic_execution_detection(code, symbol):
+    assert _dynamic_execution_symbols(code) == [symbol]
+
+
+@pytest.mark.parametrize("code", [
+    "import json\njson.loads(data)",
+    "import toml\ntoml.loads(data)",
+    "from json import loads\nloads(data)",
+    "import ast\nast.literal_eval(data)",
+    "import yaml\nyaml.safe_load(data)",
+    "import yaml\nyaml.load(data, Loader=yaml.SafeLoader)",
+    "import yaml\nyaml.load(data, yaml.CSafeLoader)",
+    "from yaml import load, CSafeLoader as FastLoader\nload(data, Loader=FastLoader)",
+    # Methods that only share a name with the builtins or with pickle
+    "model.eval()",
+    "session.exec(statement)",
+    "self.pickle.loads(data)",
+    "YAML().load(data)",
+])
+def test_safe_calls_are_not_dynamic_execution(code):
+    assert _dynamic_execution_symbols(code) == []
