@@ -205,16 +205,27 @@ def _dynamic_execution_symbols(code):
     ("import marshal\nmarshal.load(f)", "marshal.load"),
     ("import shelve\nshelve.open(path)", "shelve.open"),
     ("import cloudpickle\ncloudpickle.loads(data)", "cloudpickle.loads"),
+    ("import dill\ndill.loads(data)", "dill.loads"),
     # The same functions under an imported name
     ("import pickle as p\np.loads(data)", "pickle.loads"),
     ("from pickle import loads\nloads(data)", "pickle.loads"),
     ("from pickle import load as read\nread(f)", "pickle.load"),
     ("from pickle import *\nloads(data)", "pickle.loads"),
+    ("from _pickle import *\nloads(data)", "pickle.loads"),
     # yaml.load is only safe with an explicit safe loader
     ("import yaml\nyaml.load(data)", "yaml.load"),
     ("import yaml\nyaml.load(data, Loader=yaml.Loader)", "yaml.load"),
     ("import yaml\nyaml.load(data, yaml.FullLoader)", "yaml.load"),
     ("import yaml\nyaml.unsafe_load(data)", "yaml.unsafe_load"),
+    ("import yaml\nyaml.unsafe_load_all(data)", "yaml.unsafe_load_all"),
+    ("import yaml\nyaml.load_all(data, Loader=yaml.UnsafeLoader)", "yaml.load_all"),
+    ("import yaml\nfrom other import SafeLoader\nyaml.load(data, Loader=SafeLoader)", "yaml.load"),
+    # A name that is bound somewhere else does not hide the real call
+    ("def load(eval):\n    return eval\neval(expr)", "eval"),
+    ("import pickle\ndef read(data):\n    value = pickle.loads(data)\n    return value", "pickle.loads"),
+    ("def read(data):\n    import pickle\n    return pickle.loads(data)", "pickle.loads"),
+    ("def read(data):\n    yaml = importlib.import_module('yaml')\n    return yaml.load(data)", "yaml.load"),
+    ("class Model:\n    def eval(self):\n        return eval(self.code)", "eval"),
 ])
 def test_dynamic_execution_detection(code, symbol):
     assert _dynamic_execution_symbols(code) == [symbol]
@@ -229,6 +240,15 @@ def test_dynamic_execution_detection(code, symbol):
     "import yaml\nyaml.load(data, Loader=yaml.SafeLoader)",
     "import yaml\nyaml.load(data, yaml.CSafeLoader)",
     "from yaml import load, CSafeLoader as FastLoader\nload(data, Loader=FastLoader)",
+    "import yaml\nyaml.load_all(data, Loader=yaml.SafeLoader)",
+    "from yaml import *\nload(data, Loader=SafeLoader)",
+    # A parameter or local name hides the builtin or the import
+    "def run(eval, expr):\n    return eval(expr)",
+    "import pickle\ndef read(pickle, data):\n    return pickle.loads(data)",
+    "import pickle\ndef read(data):\n    pickle = make_reader()\n    return pickle.loads(data)",
+    "def outer(exec):\n    def inner(source):\n        return exec(source)\n    return inner",
+    "run = lambda eval, expr: eval(expr)",
+    "def exec(command):\n    return command\nexec('ls')",
     # Methods that only share a name with the builtins or with pickle
     "model.eval()",
     "session.exec(statement)",
