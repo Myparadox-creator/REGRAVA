@@ -23,6 +23,24 @@ from app.models.finding import (
 )
 
 
+# Calls that run code or rebuild arbitrary objects from their input.
+UNSAFE_PYTHON_CALLS = {
+    "eval",
+    "exec",
+    "pickle.load",
+    "pickle.loads",
+    "marshal.load",
+    "marshal.loads",
+    "shelve.open",
+    "cloudpickle.load",
+    "cloudpickle.loads",
+    "dill.load",
+    "dill.loads",
+    "yaml.unsafe_load",
+}
+SAFE_YAML_LOADERS = {"SafeLoader", "CSafeLoader"}
+
+
 class SecurityAnalyzer:
     def __init__(self):
         self.secret_rules = self._init_secret_rules()
@@ -106,6 +124,54 @@ class SecurityAnalyzer:
             if node_expr.func.attr == "format":
                 return SecurityAnalyzer._has_sql_keywords(node_expr.func.value)
         return False
+
+    @staticmethod
+    def _collect_import_names(tree: ast.AST) -> Dict[str, str]:
+        """Map each imported name in a module to what it stands for, e.g. {"p": "pickle"}."""
+        names: Dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname:
+                        names[alias.asname] = alias.name
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                for alias in node.names:
+                    if alias.name == "*":
+                        prefix = f"{node.module}."
+                        for call in UNSAFE_PYTHON_CALLS | {"yaml.load"}:
+                            if call.startswith(prefix):
+                                names[call[len(prefix):]] = call
+                    else:
+                        names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        return names
+
+    @staticmethod
+    def _qualified_name(node: ast.AST, import_names: Dict[str, str]) -> str:
+        """Dotted name of an expression with imports resolved, or "" if it is not a plain name."""
+        parts: List[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return ""
+        parts.append(import_names.get(node.id, node.id))
+        name = ".".join(reversed(parts))
+        if name.startswith("builtins."):
+            return name[len("builtins."):]
+        # _pickle is the C implementation behind pickle
+        return name[1:] if name.startswith("_pickle.") else name
+
+    @classmethod
+    def _unsafe_dynamic_call(cls, node: ast.Call, import_names: Dict[str, str]) -> str:
+        """Name of the dynamic execution or unsafe deserialization function called here, or ""."""
+        name = cls._qualified_name(node.func, import_names)
+        if name == "yaml.load":
+            loader = next((kw.value for kw in node.keywords if kw.arg == "Loader"), None)
+            if loader is None and len(node.args) > 1:
+                loader = node.args[1]
+            loader_name = cls._qualified_name(loader, import_names) if loader is not None else ""
+            return "" if loader_name.split(".")[-1] in SAFE_YAML_LOADERS else name
+        return name if name in UNSAFE_PYTHON_CALLS else ""
 
     def redact_secret(self, secret: str) -> str:
         """Mask detected secret for safe display in UI and logs."""
@@ -227,6 +293,7 @@ class SecurityAnalyzer:
         lines = content.splitlines()
         module_has_auth_guard = self._has_router_or_middleware_auth_guard(content, context_files)
         dynamic_path_vars: set = set()
+        import_names = self._collect_import_names(tree)
 
         for node in ast.walk(tree):
             # Track dynamic path formatting in assignments
@@ -365,27 +432,28 @@ class SecurityAnalyzer:
                             )
                         )
 
-                # B3. Insecure Dynamic Execution: eval(), exec(), pickle.loads()
-                if func_name in ["eval", "exec", "pickle.loads", "loads"]:
+                # B3. Insecure Dynamic Execution: eval(), exec() and unsafe deserialization
+                dynamic_call = self._unsafe_dynamic_call(node, import_names)
+                if dynamic_call:
                     snippet = lines[node.lineno - 1].strip() if node.lineno <= len(lines) else ""
                     findings.append(
                         Finding(
                             id=f"SEC-DYN-{len(findings) + 1:03d}",
                             category=FindingCategory.INJECTION,
-                            title=f"Unsafe Dynamic Execution via '{func_name}'",
+                            title=f"Unsafe Dynamic Execution via '{dynamic_call}'",
                             severity=Severity.HIGH,
                             confidence=Confidence.HIGH,
-                            summary=f"Call to '{func_name}' executes dynamic code or deserializes untrusted objects.",
-                            changed_file=ChangedFileRef(path=file_path, line=node.lineno, symbol=func_name),
-                            affected_file=AffectedFileRef(path=file_path, line=node.lineno, symbol=func_name, context_snippet=snippet),
+                            summary=f"Call to '{dynamic_call}' executes dynamic code or deserializes untrusted objects.",
+                            changed_file=ChangedFileRef(path=file_path, line=node.lineno, symbol=dynamic_call),
+                            affected_file=AffectedFileRef(path=file_path, line=node.lineno, symbol=dynamic_call, context_snippet=snippet),
                             evidence=[
-                                f"Invocation of '{func_name}' at line {node.lineno}.",
+                                f"Invocation of '{dynamic_call}' at line {node.lineno}.",
                                 f"Snippet: `{snippet}`",
                             ],
                             conditions=["Input to function can be influenced by untrusted users or payloads."],
-                            recommendation="Avoid dynamic evaluation. Use `ast.literal_eval` for safe evaluation or `json.loads` for serialization.",
+                            recommendation="Avoid dynamic evaluation. Use `ast.literal_eval` for safe evaluation, `json.loads` for serialization or `yaml.safe_load` for YAML.",
                             attack_scenario="Supplying crafted Python syntax or pickle bytecode achieves remote code execution.",
-                            limitations=["Static check catches all direct eval/pickle calls."],
+                            limitations=["Static check covers direct calls and imported names; it does not follow functions stored in variables."],
                             test_evidence=TestEvidenceStatus.NOT_FOUND_BY_ANALYZER,
                         )
                     )
