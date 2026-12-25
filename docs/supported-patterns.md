@@ -35,3 +35,15 @@ RepoSentinel prioritizes high precision on a well-defined set of modern full-sta
 3. **Complex Type Metaprogramming**: Dynamic Pydantic models created via `create_model(...)` at runtime are outside static AST scope.
 4. **Third-Party Code Execution**: RepoSentinel does not execute backend code, invoke Docker containers, or run actual test suites. Test evidence reflects static test presence, not assertion passing.
 5. **Runtime API Gateways**: Network-level rewrites (e.g. NGINX path rewrites, Kong gateway transformations) outside the repository code are not inspected.
+
+
+## REGRAVA v2 Supported Patterns
+
+REGRAVA v2 (the application formerly documented solely as RepoSentinel) additionally supports:
+
+| Pattern | Supported | Description |
+| :--- | :--- | :--- |
+| **APIRouter Prefixes** | ✅ Supported | `APIRouter(prefix=...)` combined with route decorators |
+| **Complex `response_model`** | ✅ Supported | `List[...]`, `Optional[...]`, `Annotated[...]`, and `\|` union response models |
+| **JavaScript / JSX Files** | ✅ Supported | TypeScript analysis also covers `.js` and `.jsx` files |
+| **7-Layer SecurityAnalyzer** | ✅ Supported | Layered static security checks, including unsafe deserialization (`pickle`, `marshal`, unsafe `yaml.load`) |
