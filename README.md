@@ -350,7 +350,9 @@ cd backend
 python -m pytest -v
 ```
 
-```
+> **Illustrative sample output:** names and percentages may vary by test run and environment.
+
+```text
 tests/test_api_endpoints.py::test_health_endpoint                      PASSED [  6%]
 tests/test_auth_and_sessions.py::test_demo_login_and_session_cookie    PASSED [ 25%]
 tests/test_github_pr_reviewer.py::test_11_strix_style_review_format_and_pinned_summary PASSED [ 53%]

@@ -232,8 +232,8 @@ REGRAVA/
 │   │   │   ├── test_evidence.py      # Detects test coverage for modified symbols
 │   │   │   └── typescript_parser.py  # TypeScript / React client AST extractor
 │   │   ├── api/                      # REST API Endpoints
-│   │   │   ├── ai_steering.py        # /api/steering/prompt & /api/steering/audit
-│   │   │   ├── analysis.py           # /api/analysis/pr, /api/analysis/history
+│   │   │   ├── ai_steering.py        # /api/analysis/.../steer-prompt & /api/ai/audit-review
+│   │   │   ├── analysis.py           # /api/analysis/analyze/repository, /api/analysis/{analysis_id}
 │   │   │   ├── assistant.py          # /api/assistant/chat, /stream, /conversations, /providers
 │   │   │   ├── auth.py               # /api/auth/google, /api/auth/github, /api/auth/me
 │   │   │   ├── demo.py               # /api/demo scenarios
@@ -280,6 +280,7 @@ REGRAVA/
 │   │   ├── test_git_reader.py
 │   │   ├── test_github_pr_reviewer.py# 13 tests: Strix layout, dual-token, webhooks, lifecycle
 │   │   ├── test_issue_sentinel.py    # Issue Sentinel grounding, actions & endpoints
+│   │   ├── test_notifications_and_workflows.py
 │   │   ├── test_pr_analysis.py
 │   │   ├── test_prompt_generator.py
 │   │   ├── test_python_parser.py
@@ -341,7 +342,7 @@ sequenceDiagram
     participant DB as Session DB / Stateless HMAC
 
     alt 1. Zero-Credential Demo Sandbox (1-Click)
-        User->>API: POST /api/auth/demo
+        User->>API: POST /api/auth/demo-login
         API->>DB: Create ephemeral user + HMAC Session Token
         API-->>User: Set-Cookie: session_token (HttpOnly)
     else 2. Google OAuth 2.0 / OIDC
@@ -361,7 +362,7 @@ sequenceDiagram
         API->>DB: Store repo permissions + Issue HMAC Session Token
         API-->>User: Set-Cookie + Redirect to /
     else 4. Personal Access Token (PAT) Fallback
-        User->>API: POST /api/auth/token (ghp_xxxx)
+        User->>API: POST /api/auth/github/token (ghp_xxxx)
         API->>OAuth: Verify token validity against api.github.com/user
         API->>DB: Save token in session
         API-->>User: Return authenticated session
@@ -421,7 +422,8 @@ The entire REGRAVA frontend is engineered to render cleanly on touchscreens and 
   {}
   ```
 * `GET /api/analysis/history` — Lists all completed scan audits.
-* `GET /api/analysis/{analysis_id}` — Retrieves full findings, contract deltas, and test evidence for a scan.
+* `GET /api/analysis/pr/{analysis_id}` — Retrieves full findings, contract deltas, and test evidence for a pull request scan.
+* `GET /api/analysis/{analysis_id}` — Retrieves a local repository scan when documenting repository-scan results.
 * `PATCH /api/analysis/pr/{analysis_id}/findings/{finding_id}` — Updates finding triage status (`open`, `reviewed`, `dismissed`).
 
 ### Security Posture & Fleet Audit (`/api/security`)
