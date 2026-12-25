@@ -33,3 +33,14 @@ Analyzing source code involves processing potentially malicious or adversarial i
 ### 7. CI / GitHub Actions Least Privilege
 - The included workflow runs with `permissions: contents: read`.
 - Pull request reviews are published to the job summary (`$GITHUB_STEP_SUMMARY`) rather than requiring write permissions to create pull request comments.
+
+
+## REGRAVA v2 Security Updates
+
+The invariants above describe the RepoSentinel core. REGRAVA v2 adds:
+
+- **Native GitHub PR Reviewer**: when enabled, REGRAVA publishes PR review comments using write permissions granted by the repository owner. The read-only CI workflow above remains the default; write access is opt-in and should be scoped to pull-request review only.
+- **REVA AI Assistant (optional)**: REVA requires an AI API key when enabled. Core regression and security analysis require no AI API keys. Keys must be provided via environment/secret storage, never committed.
+- **7-Layer SecurityAnalyzer**: layered static checks including unsafe deserialization (`pickle`, `marshal`, unsafe `yaml.load`), complementing the zero-execution policy — analyzed code is parsed, never executed.
+- **SQLite session persistence (`session_db.py`)**: session data is sensitive; database files (`.db`) and `.env` files must never be committed or shared in issues/PRs.
+- **Issue Sentinel**: monitors issues using the same least-privilege principle; grant only the permissions the feature needs.

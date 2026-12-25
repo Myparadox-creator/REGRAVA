@@ -76,3 +76,18 @@ flowchart TD
 - Assigns distinct **Severity** (impact if real) and **Confidence** (evidence strength).
 - Compiles actionable recommendations and multi-line evidence trails.
 - Emits formatted Terminal text, JSON, and GitHub Actions Markdown summaries.
+
+
+## REGRAVA v2 Components
+
+REGRAVA v2 extends the RepoSentinel regression engine described above. The application is branded **REGRAVA**; RepoSentinel refers to the original regression-analysis core and its GitHub Actions workflow.
+
+| Component | Role |
+| --- | --- |
+| 7-Layer SecurityAnalyzer | Layered static security analysis (see `docs/security.md` and `docs/supported-patterns.md`) complementing contract regression checks. |
+| Native GitHub PR Reviewer | Publishes review findings natively on pull requests when write permissions are granted. |
+| REVA AI Assistant | Optional LLM assistant; requires an AI API key when enabled, core analysis works without it. |
+| Issue Sentinel | Monitors repository issues and surfaces actionable items. |
+| SQLite persistence (`session_db.py`) | Session/state persistence; database files are sensitive and must never be committed. |
+
+Backend code lives under `backend/app/` (`analyzer/`, `api/`, `db/`, `models/`, `services/`, `cli.py`, `config.py`, `main.py`).
