@@ -9,12 +9,29 @@ from app.analyzer.python_parser import PythonParser
 from app.models.contract import ContractSnapshot, ModelContract, RouteContract
 
 
-def _type_names(node: ast.AST) -> Iterator[str]:
-    """Yield the type names in an annotation from left to right.
+# Names that only wrap other types, so List[User] never means a model called "List"
+_WRAPPERS = {
+    "Annotated", "Deque", "Dict", "FrozenSet", "Iterable", "List", "Mapping", "Optional",
+    "Sequence", "Set", "Tuple", "Union", "dict", "frozenset", "list", "set", "tuple",
+}
 
-    `Optional[schemas.User]` gives `Optional` and `User`.
+
+def _type_names(node: ast.AST) -> Iterator[str]:
+    """Yield the names in an annotation that can be a model, from left to right.
+
+    `Optional[schemas.User]` gives `User`.
     """
-    if isinstance(node, ast.Name):
+    if isinstance(node, ast.Subscript):
+        outer = next(_type_names(node.value), "")
+        if outer == "Literal":
+            return  # Literal["User"] holds plain text, not types
+        if outer not in _WRAPPERS:
+            yield outer
+        inner = node.slice
+        if outer == "Annotated" and isinstance(inner, ast.Tuple) and inner.elts:
+            inner = inner.elts[0]  # The rest is metadata
+        yield from _type_names(inner)
+    elif isinstance(node, ast.Name):
         yield node.id
     elif isinstance(node, ast.Attribute):
         yield node.attr
@@ -67,13 +84,14 @@ class ContractExtractor:
             self.routes.extend(routes)
             self.warnings.extend(warnings)
 
-        # Second pass: Link routes to response models if response_fields were empty
+        # Second pass: Link routes to their declared response models. The declared model
+        # wins over fields that the parser guessed from a returned dictionary.
         for route in self.routes:
-            if not route.response_fields and route.response_model_name:
+            if route.response_model_name:
                 # Handles List[Model], Optional[Model], Model | None and schemas.Model
                 for name in _parse_type_names(route.response_model_name):
                     if name in self.models:
-                        route.response_fields = self.models[name].fields
+                        route.response_fields = self.models[name].fields or route.response_fields
                         break
 
         return ContractSnapshot(
