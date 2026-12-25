@@ -23,6 +23,10 @@ class PythonParser:
         self.routes: List[RouteContract] = []
         self.models: Dict[str, ModelContract] = {}
         self.warnings: List[str] = []
+        # Prefix of each APIRouter, by the name of the variable that holds it
+        self.router_prefixes: Dict[str, str] = {}
+        # Names that APIRouter has in this file, such as "Router" after an import with "as"
+        self.router_classes = {"APIRouter"}
 
     def parse(self) -> Tuple[List[RouteContract], Dict[str, ModelContract], List[str]]:
         """Parse source code and return extracted routes, models, and warnings."""
@@ -47,9 +51,16 @@ class PythonParser:
             if isinstance(node, ast.ClassDef):
                 self._extract_class_model(node)
 
-        # Second pass: Extract FastAPI routes
+        # Second pass: Extract FastAPI routes. Routers are read in the same pass,
+        # so a route gets the prefix its router has at that line.
         for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(node, ast.ImportFrom) and node.module in ("fastapi", "fastapi.routing"):
+                self.router_classes.update(
+                    alias.asname for alias in node.names if alias.name == "APIRouter" and alias.asname
+                )
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                self._record_router(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._extract_route(node)
 
         return self.routes, self.models, self.warnings
@@ -110,6 +121,33 @@ class PythonParser:
                 location=loc,
                 raw_docstring=docstring,
             )
+
+    def _record_router(self, node: Any) -> None:
+        """Remember the prefix of `name = APIRouter(prefix="...")`."""
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        names = [target.id for target in targets if isinstance(target, ast.Name)]
+        if not names or node.value is None:
+            return
+
+        prefix = ""
+        call = node.value
+        if (
+            isinstance(call, ast.Call)
+            and self._get_name_or_attr(call.func).split(".")[-1] in self.router_classes
+        ):
+            for kw in call.keywords:
+                if kw.arg != "prefix":
+                    continue
+                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    prefix = kw.value.value
+                else:
+                    self.warnings.append(
+                        f"Router prefix in {self.file_path}:{node.lineno} is not a plain "
+                        f"string, so the routes of '{names[0]}' are listed without it"
+                    )
+
+        for name in names:
+            self.router_prefixes[name] = prefix
 
     def _extract_route(self, node: Any) -> None:
         """Inspect decorators to determine if a function is a FastAPI route."""
@@ -209,6 +247,12 @@ class PythonParser:
                 path = kw.value.value
             elif kw.arg == "response_model":
                 resp_model_name = self._unparse_expr(kw.value)
+
+        if path is None:
+            return None
+
+        if isinstance(func_expr, ast.Attribute) and isinstance(func_expr.value, ast.Name):
+            path = self.router_prefixes.get(func_expr.value.id, "") + path
 
         if not path:
             return None
