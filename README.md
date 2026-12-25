@@ -294,7 +294,7 @@ source ../.venv/bin/activate
 pip install -r requirements.txt
 python -m uvicorn app.main:app --port 8000 --reload
 ```
-*Backend is live at `http://127.0.0.1:8000` (API Docs at `http://127.0.0.1:8000/docs`)*
+*Backend is live at `http://127.0.0.1:8000` (API Docs at `http://127.0.0.1:8000/api/docs`)*
 
 #### Terminal 2: Frontend Server (Vite)
 ```bash
