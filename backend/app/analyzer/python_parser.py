@@ -25,6 +25,8 @@ class PythonParser:
         self.warnings: List[str] = []
         # Prefix of each APIRouter, by the name of the variable that holds it
         self.router_prefixes: Dict[str, str] = {}
+        # Names that APIRouter has in this file, such as "Router" after an import with "as"
+        self.router_classes = {"APIRouter"}
 
     def parse(self) -> Tuple[List[RouteContract], Dict[str, ModelContract], List[str]]:
         """Parse source code and return extracted routes, models, and warnings."""
@@ -52,7 +54,11 @@ class PythonParser:
         # Second pass: Extract FastAPI routes. Routers are read in the same pass,
         # so a route gets the prefix its router has at that line.
         for node in tree.body:
-            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            if isinstance(node, ast.ImportFrom) and node.module in ("fastapi", "fastapi.routing"):
+                self.router_classes.update(
+                    alias.asname for alias in node.names if alias.name == "APIRouter" and alias.asname
+                )
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 self._record_router(node)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._extract_route(node)
@@ -127,7 +133,7 @@ class PythonParser:
         call = node.value
         if (
             isinstance(call, ast.Call)
-            and self._get_name_or_attr(call.func).split(".")[-1] == "APIRouter"
+            and self._get_name_or_attr(call.func).split(".")[-1] in self.router_classes
         ):
             for kw in call.keywords:
                 if kw.arg != "prefix":
