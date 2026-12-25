@@ -120,6 +120,7 @@ def root():
         'router = fastapi.APIRouter(prefix="/security")',
         'router: APIRouter = APIRouter(prefix="/security")',
         'router = api = APIRouter(prefix="/security")',
+        'from fastapi import APIRouter as Router\nrouter = Router(prefix="/security")',
     ],
 )
 def test_router_prefix_in_other_assignments(assignment):
@@ -171,6 +172,7 @@ def list_items(): pass
     assert "'router'" in warnings[0]
 
 
+OTHERS = "class List(BaseModel):\n    entry: str\nclass Page(BaseModel):\n    items: int\n"
 USER = "class User(BaseModel):\n    password_hash: str\n"
 USER_RESPONSE = "class UserResponse(BaseModel):\n    user_id: int\n"
 
@@ -190,14 +192,35 @@ USER_RESPONSE = "class UserResponse(BaseModel):\n    user_id: int\n"
         ("List[User]", "password_hash"),
         ("UserResponseV2", None),
         ("User.UserList", None),
+        ("Literal['User']", None),
+        ("Annotated[UserResponse, 'User']", "user_id"),
+        ("Page[User]", "items"),
     ],
 )
 def test_response_model_is_matched_by_its_exact_name(models, annotation, field):
     files = {
-        "backend/schemas.py": models,
+        "backend/schemas.py": OTHERS + models,
         "backend/main.py": (
             f"@app.get('/users', response_model={annotation})\ndef users(): pass"
         ),
     }
     route = ContractExtractor().extract_from_files(files).routes[0]
     assert list(route.response_fields) == ([field] if field else [])
+
+
+@pytest.mark.parametrize("annotation", ["User", "Optional[User]"])
+def test_declared_model_wins_over_a_returned_dictionary(annotation):
+    files = {
+        "backend/schemas.py": USER,
+        "backend/main.py": (
+            f"@app.get('/me', response_model={annotation})\ndef me():\n    return {{'other': 1}}"
+        ),
+    }
+    route = ContractExtractor().extract_from_files(files).routes[0]
+    assert list(route.response_fields) == ["password_hash"]
+
+
+def test_returned_dictionary_is_kept_when_the_model_is_unknown():
+    code = "@app.get('/me', response_model=Missing)\ndef me():\n    return {'other': 1}"
+    route = ContractExtractor().extract_from_files({"backend/main.py": code}).routes[0]
+    assert list(route.response_fields) == ["other"]
