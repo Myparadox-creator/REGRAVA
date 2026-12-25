@@ -1,5 +1,5 @@
 """
-Command-line interface for RepoSentinel.
+Command-line interface for REGRAVA.
 Provides deterministic regression risk analysis for local Git repositories and CI workflows.
 """
 
@@ -17,8 +17,8 @@ from app.services.analysis_service import SecurityError, analysis_service
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="reposentinel",
-        description="RepoSentinel: Evidence-Based Regression Risk Analysis for Full-Stack Applications",
+        prog="regrava",
+        description="REGRAVA: Evidence-Based Regression Risk Analysis for Full-Stack Applications",
     )
     subparsers = parser.add_subparsers(dest="subcommand", help="Available subcommands")
 
