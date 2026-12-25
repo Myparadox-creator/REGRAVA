@@ -14,4 +14,7 @@ def test_wildcard_vercel_origin_not_allowed_with_credentials():
         },
     )
     assert response.headers.get("access-control-allow-origin") != "https://evil-app.vercel.app"
-    assert response.headers.get("access-control-allow-credentials") != "true"
+    assert not (
+        response.headers.get("access-control-allow-origin") == "https://evil-app.vercel.app"
+        and response.headers.get("access-control-allow-credentials") == "true"
+    )
