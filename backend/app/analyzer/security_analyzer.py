@@ -11,7 +11,7 @@ Statically analyzes code diffs and surrounding context across:
 
 import ast
 import re
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Set, Tuple, Any
 from app.models.finding import (
     Finding,
     FindingCategory,
@@ -21,6 +21,30 @@ from app.models.finding import (
     ChangedFileRef,
     AffectedFileRef,
 )
+
+
+# Calls that run code or rebuild arbitrary objects from their input.
+UNSAFE_PYTHON_CALLS = {
+    "eval",
+    "exec",
+    "pickle.load",
+    "pickle.loads",
+    "marshal.load",
+    "marshal.loads",
+    "shelve.open",
+    "cloudpickle.load",
+    "cloudpickle.loads",
+    "dill.load",
+    "dill.loads",
+    "yaml.unsafe_load",
+    "yaml.unsafe_load_all",
+}
+# These are only unsafe without one of the safe loaders.
+YAML_LOAD_CALLS = {"yaml.load", "yaml.load_all"}
+SAFE_YAML_LOADERS = {"yaml.SafeLoader", "yaml.CSafeLoader"}
+# yaml = import_module("yaml") still names the real module.
+IMPORT_FUNCTIONS = {"import_module", "importorskip", "__import__"}
+FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
 class SecurityAnalyzer:
@@ -106,6 +130,103 @@ class SecurityAnalyzer:
             if node_expr.func.attr == "format":
                 return SecurityAnalyzer._has_sql_keywords(node_expr.func.value)
         return False
+
+    @staticmethod
+    def _collect_import_names(tree: ast.AST) -> Dict[str, str]:
+        """Map each imported name in a module to what it stands for, e.g. {"p": "pickle"}."""
+        names: Dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname:
+                        names[alias.asname] = alias.name
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                for alias in node.names:
+                    if alias.name == "*":
+                        # _pickle is the C implementation behind pickle
+                        prefix = "pickle." if node.module == "_pickle" else f"{node.module}."
+                        for known in UNSAFE_PYTHON_CALLS | YAML_LOAD_CALLS | SAFE_YAML_LOADERS:
+                            if known.startswith(prefix):
+                                names[known[len(prefix):]] = known
+                    else:
+                        names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        return names
+
+    @staticmethod
+    def _bound_names(scope: ast.AST) -> Set[str]:
+        """Names that a module or function binds itself, other than by an import."""
+        bound: Set[str] = set()
+        not_local: Set[str] = set()
+        if isinstance(scope, FUNCTION_NODES):
+            args = scope.args
+            params = args.posonlyargs + args.args + args.kwonlyargs + [args.vararg, args.kwarg]
+            bound.update(param.arg for param in params if param is not None)
+        body = scope.body if isinstance(scope.body, list) else [scope.body]
+        pending = list(body)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bound.add(node.name)
+                continue  # Its body is a scope of its own
+            if isinstance(node, ast.Lambda):
+                continue
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                not_local.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                not_local.update(node.names)
+            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                func = node.value.func
+                if getattr(func, "attr", getattr(func, "id", "")) in IMPORT_FUNCTIONS:
+                    not_local.update(target.id for target in node.targets if isinstance(target, ast.Name))
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                bound.add(node.id)
+            pending.extend(ast.iter_child_nodes(node))
+        return bound - not_local
+
+    @classmethod
+    def _shadowed_calls(cls, tree: ast.Module) -> Set[ast.Call]:
+        """Calls through a parameter or local name, which is neither a builtin nor an import."""
+        shadowed: Set[ast.Call] = set()
+        pending: List[Tuple[ast.AST, Set[str]]] = [(tree, cls._bound_names(tree))]
+        while pending:
+            node, names = pending.pop()
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.Call):
+                    root = child.func
+                    while isinstance(root, ast.Attribute):
+                        root = root.value
+                    if isinstance(root, ast.Name) and root.id in names:
+                        shadowed.add(child)
+                is_function = isinstance(child, FUNCTION_NODES)
+                pending.append((child, names | cls._bound_names(child) if is_function else names))
+        return shadowed
+
+    @staticmethod
+    def _qualified_name(node: ast.AST, import_names: Dict[str, str]) -> str:
+        """Dotted name of an expression with imports resolved, or "" if it is not a plain name."""
+        parts: List[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return ""
+        parts.append(import_names.get(node.id, node.id))
+        name = ".".join(reversed(parts))
+        if name.startswith("builtins."):
+            return name[len("builtins."):]
+        return name[1:] if name.startswith("_pickle.") else name
+
+    @classmethod
+    def _unsafe_dynamic_call(cls, node: ast.Call, import_names: Dict[str, str]) -> str:
+        """Name of the dynamic execution or unsafe deserialization function called here, or ""."""
+        name = cls._qualified_name(node.func, import_names)
+        if name in YAML_LOAD_CALLS:
+            loader = next((kw.value for kw in node.keywords if kw.arg == "Loader"), None)
+            if loader is None and len(node.args) > 1:
+                loader = node.args[1]
+            loader_name = cls._qualified_name(loader, import_names) if loader is not None else ""
+            return "" if loader_name in SAFE_YAML_LOADERS else name
+        return name if name in UNSAFE_PYTHON_CALLS else ""
 
     def redact_secret(self, secret: str) -> str:
         """Mask detected secret for safe display in UI and logs."""
@@ -227,6 +348,8 @@ class SecurityAnalyzer:
         lines = content.splitlines()
         module_has_auth_guard = self._has_router_or_middleware_auth_guard(content, context_files)
         dynamic_path_vars: set = set()
+        import_names = self._collect_import_names(tree)
+        shadowed_calls = self._shadowed_calls(tree)
 
         for node in ast.walk(tree):
             # Track dynamic path formatting in assignments
@@ -365,27 +488,28 @@ class SecurityAnalyzer:
                             )
                         )
 
-                # B3. Insecure Dynamic Execution: eval(), exec(), pickle.loads()
-                if func_name in ["eval", "exec", "pickle.loads", "loads"]:
+                # B3. Insecure Dynamic Execution: eval(), exec() and unsafe deserialization
+                dynamic_call = "" if node in shadowed_calls else self._unsafe_dynamic_call(node, import_names)
+                if dynamic_call:
                     snippet = lines[node.lineno - 1].strip() if node.lineno <= len(lines) else ""
                     findings.append(
                         Finding(
                             id=f"SEC-DYN-{len(findings) + 1:03d}",
                             category=FindingCategory.INJECTION,
-                            title=f"Unsafe Dynamic Execution via '{func_name}'",
+                            title=f"Unsafe Dynamic Execution via '{dynamic_call}'",
                             severity=Severity.HIGH,
                             confidence=Confidence.HIGH,
-                            summary=f"Call to '{func_name}' executes dynamic code or deserializes untrusted objects.",
-                            changed_file=ChangedFileRef(path=file_path, line=node.lineno, symbol=func_name),
-                            affected_file=AffectedFileRef(path=file_path, line=node.lineno, symbol=func_name, context_snippet=snippet),
+                            summary=f"Call to '{dynamic_call}' executes dynamic code or deserializes untrusted objects.",
+                            changed_file=ChangedFileRef(path=file_path, line=node.lineno, symbol=dynamic_call),
+                            affected_file=AffectedFileRef(path=file_path, line=node.lineno, symbol=dynamic_call, context_snippet=snippet),
                             evidence=[
-                                f"Invocation of '{func_name}' at line {node.lineno}.",
+                                f"Invocation of '{dynamic_call}' at line {node.lineno}.",
                                 f"Snippet: `{snippet}`",
                             ],
                             conditions=["Input to function can be influenced by untrusted users or payloads."],
-                            recommendation="Avoid dynamic evaluation. Use `ast.literal_eval` for safe evaluation or `json.loads` for serialization.",
+                            recommendation="Avoid dynamic evaluation. Use `ast.literal_eval` for safe evaluation, `json.loads` for serialization or `yaml.safe_load` for YAML.",
                             attack_scenario="Supplying crafted Python syntax or pickle bytecode achieves remote code execution.",
-                            limitations=["Static check catches all direct eval/pickle calls."],
+                            limitations=["Static check covers direct calls and imported names; it does not follow functions stored in variables."],
                             test_evidence=TestEvidenceStatus.NOT_FOUND_BY_ANALYZER,
                         )
                     )
