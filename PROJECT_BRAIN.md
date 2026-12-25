@@ -271,7 +271,7 @@ REGRAVA/
 │   │   ├── cli.py                    # RepoSentinel CLI entrypoint
 │   │   ├── config.py                 # Application settings & environment variables
 │   │   └── main.py                   # ASGI application setup & router mounting
-│   ├── tests/                        # 86 Pytest Test Cases (15 Modules)
+│   ├── tests/                        # 178 Pytest Test Cases (16 Modules)
 │   │   ├── test_ai_auditor.py
 │   │   ├── test_api_endpoints.py
 │   │   ├── test_assistant_chat.py    # 9 tests: provider status, streaming, tools, anti-injection
@@ -515,7 +515,7 @@ The entire REGRAVA frontend is engineered to render cleanly on touchscreens and 
 
 ### Running Automated Test Suites
 
-* **Backend Unit & Integration Tests (86 cases across 15 test modules)**:
+* **Backend Unit & Integration Tests (178 cases across 16 test modules)**:
   ```bash
   cd backend
   $env:PYTHONPATH="."  # Windows PowerShell

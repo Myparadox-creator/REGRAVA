@@ -345,7 +345,7 @@ GITHUB_FRONTEND_URL=http://localhost:5173
 REGRAVA includes an automated test suite covering all AST parsers, contract diffing, security analyzers, and API endpoints:
 
 ```bash
-# Run 86 Backend Pytest Tests (across 15 modules)
+# Run 178 Backend Pytest Tests (across 16 modules)
 cd backend
 python -m pytest -v
 ```
@@ -361,7 +361,7 @@ tests/test_security_analyzer.py::test_command_injection_detection      PASSED [ 
 tests/test_security_analyzer.py::test_xss_detection                    PASSED [ 88%]
 tests/test_typescript_parser.py::test_typescript_ast_property_access   PASSED [ 98%]
 tests/test_pr_analysis.py::test_analyze_pr_endpoint                    PASSED [100%]
-======================= 86 tests collected across 15 modules =======================
+======================= 178 tests collected across 16 modules =======================
 ```
 
 ```bash
@@ -465,7 +465,7 @@ REGRAVA/
 │   │   │   └── review_publisher_service.py # Dual-Token GitHub Review Publisher
 │   │   ├── cli.py                  # RepoSentinel CLI Entrypoint
 │   │   └── main.py                 # FastAPI Application Setup
-│   └── tests/                      # 86 Automated Backend Tests (15 modules)
+│   └── tests/                      # 178 Automated Backend Tests (16 modules)
 ├── frontend/                       # Modern React + Vite Dashboard
 │   ├── src/
 │   │   ├── components/             # Header, Sidebar, Modals
