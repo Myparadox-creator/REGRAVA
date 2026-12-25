@@ -1,0 +1,27 @@
+name: ECWoC stale assignments
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v9
+        with:
+          days-before-issue-stale: 14
+          days-before-issue-close: -1
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: stale
+          exempt-issue-labels: pinned,security,maintainer-only
+          stale-issue-message: >
+            Friendly ECWoC reminder: this assigned issue has had no activity for 14 days.
+            Assignee, please share a progress update or let maintainers know if you need
+            help or would like to unassign so someone else can pick it up. This issue will
+            not be closed automatically.
