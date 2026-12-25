@@ -205,6 +205,15 @@ class GitHubWebhookService:
                 }
             inst_id = cached_inst["installation_id"]
 
+        # Record incoming external PRs for live dashboard alerts even when auto-review is OFF
+        if action in ("opened", "reopened", "ready_for_review"):
+            self._record_incoming_event(
+                event_type="pull_request",
+                repo_obj=repo_obj,
+                item_obj=pr_obj,
+                sender_obj=payload.get("sender") or {},
+            )
+
         # Check per-repository automatic review toggle (defaults to OFF!)
         repo_cfg = db.get_repo_settings(repo_full_name)
         if not repo_cfg.get("auto_review_enabled", False):
@@ -365,6 +374,61 @@ class GitHubWebhookService:
             "author": author,
         }
 
+    def _record_incoming_event(
+        self,
+        event_type: str,
+        repo_obj: Dict[str, Any],
+        item_obj: Dict[str, Any],
+        sender_obj: Dict[str, Any],
+    ) -> None:
+        """Persist external Issue/PR openings so the REGRAVA dashboard can pop up live alerts."""
+        try:
+            repo_full_name = str(repo_obj.get("full_name") or "")
+            item_number = item_obj.get("number")
+            if not repo_full_name or not item_number:
+                return
+
+            repo_owner = str(
+                (repo_obj.get("owner") or {}).get("login")
+                or (repo_full_name.split("/")[0] if "/" in repo_full_name else "")
+            )
+            author_obj = item_obj.get("user") or sender_obj or {}
+            author_login = str(author_obj.get("login") or "").strip()
+            author_type = str(author_obj.get("type") or "").lower()
+
+            # Exclude repo owner ("Except me") and bots
+            if (
+                not author_login
+                or author_type == "bot"
+                or author_login.lower().endswith("[bot]")
+                or (repo_owner and author_login.lower() == repo_owner.lower())
+            ):
+                return
+
+            default_kind = "pull" if event_type == "pull_request" else "issues"
+            db.record_incoming_event(
+                {
+                    "event_type": event_type,
+                    "repo_full_name": repo_full_name,
+                    "repo_owner": repo_owner,
+                    "item_number": int(item_number),
+                    "title": str(item_obj.get("title") or f"#{item_number}"),
+                    "author_login": author_login,
+                    "author_avatar_url": str(author_obj.get("avatar_url") or ""),
+                    "html_url": str(
+                        item_obj.get("html_url")
+                        or f"https://github.com/{repo_full_name}/{default_kind}/{item_number}"
+                    ),
+                    "state": str(item_obj.get("state") or "open"),
+                    "is_pull_request": event_type == "pull_request",
+                    "body_preview": str(item_obj.get("body") or "")[:240],
+                    "created_at": str(item_obj.get("created_at") or ""),
+                }
+            )
+        except Exception:
+            # Never break primary webhook processing if notification logging fails
+            return
+
     async def _handle_issue_lifecycle(
         self,
         action: str,
@@ -383,6 +447,13 @@ class GitHubWebhookService:
 
         if not repo_full_name or not issue_number:
             return {"status": "ignored", "reason": "Missing repository or issue number."}
+
+        self._record_incoming_event(
+            event_type="issue",
+            repo_obj=repo_obj,
+            item_obj=issue_obj,
+            sender_obj=payload.get("sender") or {},
+        )
 
         # Check per-repository sentinel toggle
         cfg = db.get_issue_sentinel_settings(repo_full_name)

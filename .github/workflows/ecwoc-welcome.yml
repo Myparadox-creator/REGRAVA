@@ -22,26 +22,47 @@ jobs:
         with:
           script: |
             const issue = context.payload.issue;
-            const author = issue.user.login;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const author = (issue.user && issue.user.login) || context.actor;
+            const authorType = (issue.user && issue.user.type) || '';
 
-            // Skip greeting yourself when you seed ECWoC issues as Project Admin
-            if (author.toLowerCase() === context.repo.owner.toLowerCase()) {
-              core.info('Skipping welcome comment for repository owner.');
+            // Skip greeting yourself when you open/seed issues as Project Admin, or bots
+            if (!author || author.toLowerCase() === owner.toLowerCase() || authorType.toLowerCase() === 'bot') {
+              core.info(`Skipping welcome comment for ${author || 'unknown'}.`);
+              return;
+            }
+
+            const marker = '<!-- ecwoc-issue-greeting -->';
+            const existingComments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: issue.number,
+              per_page: 100,
+            });
+            if (existingComments.some((comment) => (comment.body || '').includes(marker))) {
+              core.info(`Greeting already posted for issue #${issue.number}; skipping.`);
               return;
             }
 
             const body = [
-              `👋 Hey @${author}, welcome to **REGRAVA** and **Elite Coders Winter of Code 2027 (ECWoC '27)**!`,
+              marker,
+              `👋 Hey @${author}, thank you for raising this issue on **${repo}** and contributing to **REGRAVA (ECWoC '27)**!`,
               ``,
-              `Thank you for taking the time to open this issue. Here is what happens next:`,
-              `- 🔍 Our Project Admin (@${context.repo.owner}) or a Mentor will review your report/proposal and apply the appropriate **ECWoC '27** labels (\`ECWoC27\`, \`Level 1\` / \`Level 2\` / \`Level 3\`).`,
-              `- 📖 Before claiming or implementing anything, please review our [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md) and confirm the behavior isn't already documented in \`README.md\` or \`PROJECT_BRAIN.md\`.`,
-              `- ✋ Remember: please wait for official assignment before submitting a Pull Request.`,
+              `> [!IMPORTANT]`,
+              `> **Verification Pending — @${owner} Has Been Notified**`,
+              `> Your issue **#${issue.number}** is now in the triage queue. Shortly, **@${owner}** will verify whether this issue is valid, reproducible, and not already addressed in the project before confirming next steps.`,
+              ``,
+              `### What happens next`,
+              `- 🔔 **Maintainer Alerted:** @${owner} has been notified on GitHub and inside the live **REGRAVA Dashboard**.`,
+              `- 🔍 **Validity & Context Check:** We review the report against \`main\` (and Issue Sentinel) to verify whether the bug or gap currently exists.`,
+              `- 🏷️ **Assignment & Labels:** Once verified as valid, @${owner} or a mentor will apply **ECWoC '27** labels (\`ECWoC27\`, \`Level 1\` / \`Level 2\` / \`Level 3\`) and follow up here.`,
+              `- 📖 Please read [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md) and wait for official assignment before opening a Pull Request.`,
             ].join('\n');
 
             await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
+              owner,
+              repo,
               issue_number: issue.number,
               body,
             });

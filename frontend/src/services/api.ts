@@ -24,6 +24,7 @@ import {
   IssueItem,
   IssueSentinelStats,
   IssueSentinelSettings,
+  IncomingNotificationsResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -905,6 +906,34 @@ export async function updateRepoSentinelSettings(
       body: JSON.stringify(data),
     },
     `Failed to update issue sentinel settings for ${owner}/${repo}`
+  );
+}
+
+export async function fetchIncomingNotifications(
+  repoFullName?: string,
+  limit = 20
+): Promise<IncomingNotificationsResponse> {
+  const params = new URLSearchParams();
+  if (repoFullName) params.set('repo', repoFullName);
+  params.set('limit', String(limit));
+  return fetchJson<IncomingNotificationsResponse>(
+    `${API_BASE}/notifications/incoming?${params.toString()}`,
+    undefined,
+    'Failed to fetch incoming GitHub notifications'
+  );
+}
+
+export async function dismissIncomingNotifications(
+  notificationKeys: string[]
+): Promise<{ ok: boolean; dismissed: number }> {
+  return fetchJson<{ ok: boolean; dismissed: number }>(
+    `${API_BASE}/notifications/dismiss`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notification_keys: notificationKeys }),
+    },
+    'Failed to dismiss incoming notifications'
   );
 }
 

@@ -18,6 +18,7 @@ from app.api.security import router as security_router
 from app.api.ai_steering import router as ai_steering_router
 from app.api.assistant import router as assistant_router
 from app.api.issues import router as issues_router
+from app.api.notifications import router as notifications_router
 from app.config import settings
 
 app = FastAPI(
@@ -60,6 +61,7 @@ routers = [
     ai_steering_router,
     assistant_router,
     issues_router,
+    notifications_router,
 ]
 
 for r in routers:

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { FindingDetailModal } from './components/FindingDetailModal';
+import { IncomingActivityPopup } from './components/IncomingActivityPopup';
 import { AuthPage } from './pages/AuthPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SecurityDashboardPage } from './pages/SecurityDashboardPage';
@@ -15,6 +16,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import {
   UserProfile,
   GitHubAccount,
+  IncomingNotification,
   RepositoryItem,
   PullRequestItem,
   PRAnalysisResult,
@@ -48,6 +50,8 @@ import {
   retryReviewPublication,
   updateRepoReviewSettings,
   updateFindingLifecycleStatus,
+  fetchIncomingNotifications,
+  dismissIncomingNotifications,
 } from './services/api';
 
 const VALID_TABS = ['overview', 'security', 'repos', 'pulls', 'issues', 'findings', 'assistant', 'history', 'settings'];
@@ -78,6 +82,117 @@ export function App() {
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
   const [appError, setAppError] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  const [incomingNotifications, setIncomingNotifications] = useState<IncomingNotification[]>([]);
+  const [mutedToastKeys, setMutedToastKeys] = useState<Record<string, boolean>>({});
+  const [notificationsRefreshing, setNotificationsRefreshing] = useState<boolean>(false);
+
+  const readDismissedFromStorage = (uid?: string): Set<string> => {
+    try {
+      const storageKey = uid ? `regrava_dismissed_v1_${uid}` : 'regrava_dismissed_v1';
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch {
+      return new Set();
+    }
+  };
+
+  const writeDismissedToStorage = (keys: string[], uid?: string) => {
+    try {
+      const storageKey = uid ? `regrava_dismissed_v1_${uid}` : 'regrava_dismissed_v1';
+      const current = readDismissedFromStorage(uid);
+      keys.forEach((k) => current.add(k));
+      // Keep bounded to last 200 keys
+      const bounded = Array.from(current).slice(-200);
+      window.localStorage.setItem(storageKey, JSON.stringify(bounded));
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  };
+
+  const loadIncomingNotifications = async (repoFullName?: string) => {
+    if (!isAuthenticated || !user) return;
+    setNotificationsRefreshing(true);
+    try {
+      const res = await fetchIncomingNotifications(repoFullName);
+      const localDismissed = readDismissedFromStorage(user.id);
+      const filtered = (res.items || []).filter(
+        (item) => !item.dismissed && !localDismissed.has(item.notification_key)
+      );
+      setIncomingNotifications(filtered);
+    } catch {
+      // Background polling failure should never disrupt active dashboard view
+    } finally {
+      setNotificationsRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated || !user) {
+      setIncomingNotifications([]);
+      setMutedToastKeys({});
+      return;
+    }
+
+    loadIncomingNotifications(selectedRepo?.full_name);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadIncomingNotifications(selectedRepo?.full_name);
+      }
+    }, 45000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadIncomingNotifications(selectedRepo?.full_name);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isAuthenticated, user?.id, githubAccount?.github_username, selectedRepo?.full_name]);
+
+  const handleDismissNotifications = async (keys: string[]) => {
+    if (!keys.length) return;
+    const keySet = new Set(keys);
+    setIncomingNotifications((prev) => prev.filter((item) => !keySet.has(item.notification_key)));
+    writeDismissedToStorage(keys, user?.id);
+    try {
+      await dismissIncomingNotifications(keys);
+    } catch {
+      // Local storage dismissal still prevents repeat popups on client
+    }
+  };
+
+  const handleInspectNotification = async (item: IncomingNotification) => {
+    const matched = repositories.find(
+      (r) => r.full_name.toLowerCase() === item.repo_full_name.toLowerCase()
+    );
+    const parts = item.repo_full_name.split('/');
+    const targetRepo: RepositoryItem = matched || {
+      id: String(item.number),
+      full_name: item.repo_full_name,
+      name: parts[1] || item.repo_full_name,
+      owner: parts[0] || '',
+      description: '',
+      is_private: false,
+      default_branch: 'main',
+      open_pull_requests_count: 0,
+      updated_at: item.created_at,
+    };
+
+    if (item.event_type === 'pull_request') {
+      await handleSelectRepo(targetRepo);
+      return;
+    }
+
+    setSelectedRepo(targetRepo);
+    setCurrentTab('issues');
+  };
   const [githubAppStatus, setGithubAppStatus] = useState<GitHubAppStatus | null>(null);
   const [prReviewsBundle, setPrReviewsBundle] = useState<PRReviewsBundle | null>(null);
   const [activeReviewJob, setActiveReviewJob] = useState<ReviewJobRecord | null>(null);
@@ -533,6 +648,11 @@ export function App() {
           onOpenGitHubSetup={() => setCurrentTab('settings')}
           onSwitchToDemo={handleDemoLogin}
           onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
+          incomingNotifications={incomingNotifications}
+          notificationsRefreshing={notificationsRefreshing}
+          onRefreshNotifications={() => loadIncomingNotifications(selectedRepo?.full_name)}
+          onInspectNotification={handleInspectNotification}
+          onDismissNotifications={handleDismissNotifications}
         />
 
         {/* Global Error Banner */}
@@ -680,6 +800,18 @@ export function App() {
           )}
         </main>
       </div>
+
+      <IncomingActivityPopup
+        items={incomingNotifications.filter((item) => !mutedToastKeys[item.notification_key])}
+        onInspect={handleInspectNotification}
+        onDismiss={handleDismissNotifications}
+        onMuteToast={(key) =>
+          setMutedToastKeys((prev) => ({
+            ...prev,
+            [key]: true,
+          }))
+        }
+      />
 
       {/* Finding Detail Modal with Triage & AI Prompt Steering */}
       <FindingDetailModal

@@ -20,6 +20,7 @@ class DatabaseManager:
         self.db_path = str(db_path or settings.DATABASE_PATH)
         self._ensure_writable_db()
         self._init_tables()
+        self._init_notification_tables()
 
     def _fallback_db_path(self) -> str:
         try:
@@ -1482,6 +1483,204 @@ class DatabaseManager:
                 (repo_full_name, 1 if enabled else 0, 1 if auto_close else 0, mode, now),
             )
         return self.get_issue_sentinel_settings(repo_full_name)
+
+    def _notification_conn(self):
+        import sqlite3
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_notification_tables(self) -> None:
+        conn = self._notification_conn()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS incoming_events (
+                    event_key TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL,
+                    repo_full_name TEXT NOT NULL,
+                    repo_owner TEXT NOT NULL,
+                    item_number INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    author_login TEXT NOT NULL,
+                    author_avatar_url TEXT DEFAULT '',
+                    html_url TEXT NOT NULL,
+                    state TEXT DEFAULT 'open',
+                    is_pull_request INTEGER DEFAULT 0,
+                    body_preview TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    received_at TEXT NOT NULL
+                )
+                """
+            )
+            cursor.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_incoming_events_owner_time
+                ON incoming_events (repo_owner, received_at DESC)
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS dismissed_notifications (
+                    user_id TEXT NOT NULL,
+                    notification_key TEXT NOT NULL,
+                    dismissed_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, notification_key)
+                )
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def record_incoming_event(self, event: Dict[str, Any]) -> Dict[str, Any]:
+        from datetime import datetime, timezone
+
+        event_type = str(event.get("event_type") or "issue")
+        repo_full_name = str(event.get("repo_full_name") or "")
+        item_number = int(event.get("item_number") or 0)
+        event_key = str(event.get("event_key") or f"{event_type}:{repo_full_name}#{item_number}")
+        repo_owner = str(
+            event.get("repo_owner")
+            or (repo_full_name.split("/")[0] if "/" in repo_full_name else "")
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+        created_at = str(event.get("created_at") or now_iso)
+        received_at = str(event.get("received_at") or now_iso)
+        is_pr = 1 if (event.get("is_pull_request") or event_type == "pull_request") else 0
+
+        conn = self._notification_conn()
+        try:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO incoming_events (
+                    event_key, event_type, repo_full_name, repo_owner,
+                    item_number, title, author_login, author_avatar_url,
+                    html_url, state, is_pull_request, body_preview,
+                    created_at, received_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_key,
+                    event_type,
+                    repo_full_name,
+                    repo_owner,
+                    item_number,
+                    str(event.get("title") or ""),
+                    str(event.get("author_login") or ""),
+                    str(event.get("author_avatar_url") or ""),
+                    str(event.get("html_url") or ""),
+                    str(event.get("state") or "open"),
+                    is_pr,
+                    str(event.get("body_preview") or "")[:240],
+                    created_at,
+                    received_at,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        return {
+            "event_key": event_key,
+            "event_type": event_type,
+            "repo_full_name": repo_full_name,
+            "repo_owner": repo_owner,
+            "item_number": item_number,
+            "title": str(event.get("title") or ""),
+            "author_login": str(event.get("author_login") or ""),
+            "author_avatar_url": str(event.get("author_avatar_url") or ""),
+            "html_url": str(event.get("html_url") or ""),
+            "state": str(event.get("state") or "open"),
+            "is_pull_request": bool(is_pr),
+            "body_preview": str(event.get("body_preview") or "")[:240],
+            "created_at": created_at,
+            "received_at": received_at,
+        }
+
+    def list_incoming_events(
+        self,
+        repo_full_name: Optional[str] = None,
+        exclude_author: Optional[str] = None,
+        limit: int = 30,
+    ) -> List[Dict[str, Any]]:
+        conn = self._notification_conn()
+        try:
+            clauses = ["LOWER(state) = 'open'"]
+            params: List[Any] = []
+            if repo_full_name:
+                clauses.append("LOWER(repo_full_name) = LOWER(?)")
+                params.append(repo_full_name)
+            if exclude_author:
+                clauses.append("LOWER(author_login) != LOWER(?)")
+                params.append(exclude_author)
+            where_sql = " AND ".join(clauses)
+            params.append(max(1, min(limit, 100)))
+            rows = conn.execute(
+                f"""
+                SELECT event_key, event_type, repo_full_name, repo_owner,
+                       item_number, title, author_login, author_avatar_url,
+                       html_url, state, is_pull_request, body_preview,
+                       created_at, received_at
+                FROM incoming_events
+                WHERE {where_sql}
+                ORDER BY created_at DESC, received_at DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
+            results: List[Dict[str, Any]] = []
+            for row in rows:
+                results.append(
+                    {
+                        "event_key": row["event_key"],
+                        "event_type": row["event_type"],
+                        "repo_full_name": row["repo_full_name"],
+                        "repo_owner": row["repo_owner"],
+                        "item_number": int(row["item_number"]),
+                        "title": row["title"],
+                        "author_login": row["author_login"],
+                        "author_avatar_url": row["author_avatar_url"] or "",
+                        "html_url": row["html_url"],
+                        "state": row["state"],
+                        "is_pull_request": bool(row["is_pull_request"]),
+                        "body_preview": row["body_preview"] or "",
+                        "created_at": row["created_at"],
+                        "received_at": row["received_at"],
+                    }
+                )
+            return results
+        finally:
+            conn.close()
+
+    def dismiss_notification(self, user_id: str, notification_key: str) -> None:
+        from datetime import datetime, timezone
+
+        conn = self._notification_conn()
+        try:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO dismissed_notifications (
+                    user_id, notification_key, dismissed_at
+                ) VALUES (?, ?, ?)
+                """,
+                (user_id, notification_key, datetime.now(timezone.utc).isoformat()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_dismissed_notification_keys(self, user_id: str) -> set:
+        conn = self._notification_conn()
+        try:
+            rows = conn.execute(
+                "SELECT notification_key FROM dismissed_notifications WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+            return {str(row["notification_key"]) for row in rows}
+        finally:
+            conn.close()
 
 
 db = DatabaseManager()

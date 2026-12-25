@@ -5,7 +5,8 @@ import {
   Github,
   Menu,
 } from 'lucide-react';
-import { UserProfile, GitHubAccount } from '../types';
+import { UserProfile, GitHubAccount, IncomingNotification } from '../types';
+import { HeaderNotificationBell } from './IncomingActivityPopup';
 
 interface HeaderProps {
   user: UserProfile | null;
@@ -14,6 +15,11 @@ interface HeaderProps {
   onOpenGitHubSetup: () => void;
   onSwitchToDemo: () => void;
   onToggleMobileMenu?: () => void;
+  incomingNotifications?: IncomingNotification[];
+  notificationsRefreshing?: boolean;
+  onRefreshNotifications?: () => void;
+  onInspectNotification?: (item: IncomingNotification) => void;
+  onDismissNotifications?: (keys: string[]) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -23,6 +29,11 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenGitHubSetup,
   onSwitchToDemo,
   onToggleMobileMenu,
+  incomingNotifications = [],
+  notificationsRefreshing = false,
+  onRefreshNotifications,
+  onInspectNotification,
+  onDismissNotifications,
 }) => {
   const isConnected = !!(githubAccount && githubAccount.github_username);
 
@@ -70,6 +81,14 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-2 sm:gap-3">
         {user ? (
           <>
+            <HeaderNotificationBell
+              items={incomingNotifications}
+              isRefreshing={notificationsRefreshing}
+              onRefresh={onRefreshNotifications || (() => {})}
+              onInspect={onInspectNotification || (() => {})}
+              onDismiss={onDismissNotifications || (() => {})}
+            />
+
             {/* GitHub Account Badge */}
             {isConnected ? (
               <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#111318] border border-[#252932] text-xs">

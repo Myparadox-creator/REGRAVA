@@ -520,3 +520,26 @@ export interface IssueSentinelSettings {
   mode: 'comment_and_close' | 'comment_only' | 'disabled';
   updated_at?: string | null;
 }
+
+export interface IncomingNotification {
+  notification_key: string;
+  event_type: 'issue' | 'pull_request';
+  repo_full_name: string;
+  number: number;
+  title: string;
+  author_login: string;
+  author_avatar_url?: string;
+  html_url: string;
+  created_at: string;
+  body_preview?: string;
+  source?: string;
+  dismissed?: boolean;
+}
+
+export interface IncomingNotificationsResponse {
+  items: IncomingNotification[];
+  unread_count: number;
+  github_username?: string | null;
+  checked_at: string;
+  source_status: string;
+}

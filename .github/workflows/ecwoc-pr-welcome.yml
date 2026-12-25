@@ -1,0 +1,71 @@
+name: REGRAVA & ECWoC '27 PR Welcome Bot
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  welcome-new-pr:
+    name: Welcome New Pull Request Author
+    if: github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post New PR Welcome Comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const author = (pr.user && pr.user.login) || context.actor;
+            const authorType = (pr.user && pr.user.type) || '';
+
+            // Skip greeting yourself when you open a PR as Project Admin, or bots
+            if (!author || author.toLowerCase() === owner.toLowerCase() || authorType.toLowerCase() === 'bot') {
+              core.info(`Skipping PR welcome comment for ${author || 'unknown'}.`);
+              return;
+            }
+
+            const marker = '<!-- ecwoc-pr-greeting -->';
+            const existingComments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            if (existingComments.some((comment) => (comment.body || '').includes(marker))) {
+              core.info(`Greeting already posted for PR #${pr.number}; skipping.`);
+              return;
+            }
+
+            const prBody = pr.body || '';
+            const hasLinkedIssue = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#\d+/i.test(prBody);
+            const issueChecklistLine = hasLinkedIssue
+              ? `- 🔗 **Linked Issue Detected:** Thank you for referencing an issue in your PR description.`
+              : `- 🔗 **Tip:** If this PR resolves an open issue, add \`Closes #<issue-number>\` to the PR description for faster triage.`;
+
+            const body = [
+              marker,
+              `🎉 Hey @${author}, thank you for submitting Pull Request **#${pr.number}** to **${repo}**!`,
+              ``,
+              `> [!IMPORTANT]`,
+              `> **PR Verification Pending — @${owner} Has Been Notified**`,
+              `> Your pull request is in the review queue and **@${owner}** has been notified.`,
+              `> Shortly, the maintainer will verify whether this PR is valid, inspect the diff with **REGRAVA**, and review test results.`,
+              ``,
+              `### Review Checklist`,
+              issueChecklistLine,
+              `- 🛡️ **Security & Compatibility Review:** Changes will be reviewed for regressions, security checks, and CI test coverage.`,
+              `- 👀 **Live Dashboard Alert:** @${owner} has also received a notification inside the **REGRAVA Dashboard** to inspect **#${pr.number}**.`,
+              `- ⏳ Please wait for maintainer review before expecting preview deployment or merge approval.`,
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: pr.number,
+              body,
+            });
