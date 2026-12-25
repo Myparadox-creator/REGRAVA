@@ -68,6 +68,9 @@ class ContractExtractor:
         self.models = {}
         self.warnings = []
 
+        # Two files can have different models with one name, so a route looks in its own file first
+        models_by_file: Dict[str, Dict[str, ModelContract]] = {}
+
         # First pass: parse all files and collect models and routes
         for path, content in files_dict.items():
             norm_path = path.replace("\\", "/")
@@ -80,6 +83,7 @@ class ContractExtractor:
             parser = PythonParser(file_path=norm_path, source_code=content)
             routes, models, warnings = parser.parse()
 
+            models_by_file[norm_path] = models
             self.models.update(models)
             self.routes.extend(routes)
             self.warnings.extend(warnings)
@@ -88,10 +92,12 @@ class ContractExtractor:
         # wins over fields that the parser guessed from a returned dictionary.
         for route in self.routes:
             if route.response_model_name:
+                own_models = models_by_file[route.location.file_path]
                 # Handles List[Model], Optional[Model], Model | None and schemas.Model
                 for name in _parse_type_names(route.response_model_name):
-                    if name in self.models:
-                        route.response_fields = self.models[name].fields or route.response_fields
+                    model = own_models.get(name) or self.models.get(name)
+                    if model:
+                        route.response_fields = model.fields or route.response_fields
                         break
 
         return ContractSnapshot(
