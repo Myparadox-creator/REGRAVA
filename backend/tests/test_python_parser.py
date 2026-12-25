@@ -224,3 +224,14 @@ def test_returned_dictionary_is_kept_when_the_model_is_unknown():
     code = "@app.get('/me', response_model=Missing)\ndef me():\n    return {'other': 1}"
     route = ContractExtractor().extract_from_files({"backend/main.py": code}).routes[0]
     assert list(route.response_fields) == ["other"]
+
+
+@pytest.mark.parametrize("annotation", ["User", "List[User]"])
+def test_model_in_the_same_file_wins_over_a_later_one_with_that_name(annotation):
+    route_code = f"@app.get('/me', response_model={annotation})\ndef me(): pass"
+    files = {
+        "backend/main.py": USER + route_code,
+        "backend/other.py": "class User(BaseModel):\n    other: int\n",
+    }
+    route = ContractExtractor().extract_from_files(files).routes[0]
+    assert list(route.response_fields) == ["password_hash"]
