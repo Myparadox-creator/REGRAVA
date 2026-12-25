@@ -1,0 +1,10 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security reporting
+    url: https://github.com/Myparadox-creator/REGRAVA/security
+    about: Please report security vulnerabilities privately instead of opening a public issue.
+
+
+
+
+
