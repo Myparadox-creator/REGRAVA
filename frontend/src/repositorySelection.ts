@@ -21,7 +21,7 @@ export function getRepositorySelectionState<TAnalysis extends { repo_name: strin
     (requestedPRNumber === undefined || requestedPRNumber === currentAnalysis.pr_number)
       ? currentAnalysis
       : null;
-  const selectedPRNumber = requestedPRNumber ?? preservedAnalysis?.pr_number ?? null;
+  const selectedPRNumber = requestedPRNumber ?? preservedAnalysis?.pr_number ?? (sameRepository ? previousPRNumber : null);
   return {
     sameRepository,
     currentAnalysis: preservedAnalysis,

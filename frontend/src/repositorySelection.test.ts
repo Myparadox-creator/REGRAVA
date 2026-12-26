@@ -32,6 +32,18 @@ describe('repository selection state', () => {
     expect(isCurrentRepositorySelection(2, 2, 'Owner-B/Repo-B', 'owner-b/repo-b')).toBe(true);
   });
 
+  it('preserves a selected PR without analysis when refreshing or reselecting the same repository', () => {
+    expect(getRepositorySelectionState(null, 'Owner/Repo', 'owner/repo', undefined, 22)).toEqual({
+      sameRepository: true,
+      currentAnalysis: null,
+      selectedPRNumber: 22,
+      preserveReviewState: true,
+    });
+    expect(getRepositorySelectionState(null, 'owner/repo', 'owner/repo', 23, 22).selectedPRNumber).toBe(23);
+    expect(getRepositorySelectionState(null, 'owner/repo', 'other/repo', undefined, 22).selectedPRNumber).toBeNull();
+    expect(getRepositorySelectionState(null, null, 'owner/repo', undefined, 22).selectedPRNumber).toBeNull();
+  });
+
   it('clears a different PR analysis when selecting a history item, and keeps the requested PR', () => {
     const analysis = { repo_name: 'owner/repo', pr_number: 21 };
     expect(getRepositorySelectionState(analysis, 'owner/repo', 'owner/repo', 22, 21)).toEqual({
