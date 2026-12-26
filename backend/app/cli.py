@@ -138,7 +138,7 @@ def run_cli(args_list: Optional[list] = None) -> int:
             elif args.format == "markdown":
                 output_str = ReportBuilder.to_markdown(result)
             else:
-                output_str = ReportBuilder.to_terminal(resu    
+                output_str = ReportBuilder.to_terminal(result)    
             # Write or print
             if args.output:
                 out_path = Path(args.output).resolve()
