@@ -28,12 +28,11 @@ jobs:
               if (labels.some((l) => exempt.has(l))) continue;
               if (new Date(issue.updated_at).getTime() > cutoff) continue;
               const mentions = issue.assignees.map((a) => "@" + a.login).join(" ");
-              if (!labels.includes("stale")) {
-                await github.rest.issues.addLabels({
-                  owner: context.repo.owner, repo: context.repo.repo,
-                  issue_number: issue.number, labels: ["stale"],
-                });
-              }
+              if (labels.includes("stale")) continue;
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number, labels: ["stale"],
+              });
               await github.rest.issues.createComment({
                 owner: context.repo.owner, repo: context.repo.repo,
                 issue_number: issue.number,
