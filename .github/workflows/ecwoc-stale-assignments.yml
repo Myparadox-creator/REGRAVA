@@ -26,7 +26,15 @@ jobs:
               if (!issue.assignees || issue.assignees.length === 0) continue;
               const labels = issue.labels.map((l) => typeof l === "string" ? l : l.name);
               if (labels.some((l) => exempt.has(l))) continue;
-              if (new Date(issue.updated_at).getTime() > cutoff) continue;
+              if (new Date(issue.updated_at).getTime() > cutoff) {
+                if (labels.includes("stale")) {
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner, repo: context.repo.repo,
+                    issue_number: issue.number, name: "stale",
+                  });
+                }
+                continue;
+              }
               const mentions = issue.assignees.map((a) => "@" + a.login).join(" ");
               if (labels.includes("stale")) continue;
               await github.rest.issues.addLabels({
