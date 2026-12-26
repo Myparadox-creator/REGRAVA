@@ -3,7 +3,7 @@ import { buildJsonReport, buildMarkdownReport } from "./reportExport";
 
 describe("reportExport", () => {
   it("builds pretty JSON", () => {
-    expect(JSON.parse(buildJsonReport({ findings: [{ id: 1 }] }))).toEqual({ findings: [{ id: 1 }] });
+    expect(buildJsonReport({ findings: [{ id: 1 }] })).toBe(`{\n  "findings": [\n    {\n      "id": 1\n    }\n  ]\n}\n`);
   });
   it("builds markdown with nested findings and escapes pipes", () => {
     const md = buildMarkdownReport("Findings Report", { findings: [{ title: "a|b", severity: "high" }] });
