@@ -1,5 +1,6 @@
-import json, subprocess, sys
+import json
 from app.analyzer.report_builder import ReportBuilder
+from app.cli import run_cli
 from app.models.analysis import AnalysisResult
 from app.models.finding import ChangedFileRef, Finding
 
@@ -30,10 +31,10 @@ def test_sarif_redacts_secrets():
     assert "supersecretvalue123" not in out
     assert "[REDACTED]" in out
 
-def test_cli_sarif_demo():
-    backend_dir=__file__.rsplit("/tests/",1)[0]
-    proc=subprocess.run([sys.executable,"-m","app.cli","analyze","--demo","breaking","--format","sarif"],capture_output=True,text=True,cwd=backend_dir)
-    assert proc.returncode in (0,1), proc.stderr
-    data=json.loads(proc.stdout[proc.stdout.index("{"):])
+def test_cli_sarif_demo(capsys):
+    code=run_cli(["analyze","--demo","breaking","--format","sarif"])
+    captured=capsys.readouterr()
+    assert code in (0,1), captured.err
+    data=json.loads(captured.out[captured.out.index("{"):])
     assert data["version"]=="2.1.0"
     assert data["runs"][0]["results"]
