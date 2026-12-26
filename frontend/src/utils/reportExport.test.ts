@@ -8,7 +8,7 @@ describe("reportExport", () => {
   it("builds markdown with nested findings and escapes pipes", () => {
     const md = buildMarkdownReport("Findings Report", { findings: [{ title: "a|b", severity: "high" }] });
     expect(md).toContain("# Findings Report");
-    expect(md).toContain("a\\\\|b");
+    expect(md).toContain("a\\|b");
     expect(md).toContain("**severity**: high");
   });
   it("renders empty states", () => {
