@@ -6,7 +6,7 @@ from app.models.finding import ChangedFileRef, Finding
 
 def _result():
     findings=[
-        Finding(id="f1", category="secrets", severity="high", title="Hardcoded key sk-live-1234567890abcdef", summary="token=supersecretvalue123", confidence="high", recommendation="Rotate it", changed_file=ChangedFileRef(path="app/config.py", line=12)),
+        Finding(id="f1", category="secrets", severity="high", title="Hardcoded key sk-live-1234567890abcdef", summary="token=supersecretvalue123", confidence="high", recommendation="Rotate github_pat_1234567890abcdef", changed_file=ChangedFileRef(path="app/config.py", line=12, symbol="key = 'sk-ant-1234567890abcdef'")),
         Finding(id="f2", category="injection", severity="medium", title="SQL injection", summary="desc", confidence="high", recommendation="fix", changed_file=ChangedFileRef(path="app/db.py", line=40)),
         Finding(id="f3", category="configuration", severity="low", title="Weak config", summary="desc", confidence="high", recommendation="fix", changed_file=ChangedFileRef(path="app/main.py", line=5)),
         Finding(id="f4", category="configuration", severity="info", title="Note", summary="desc", confidence="high", recommendation="fix"),
@@ -19,6 +19,7 @@ def test_sarif_structure_and_levels():
     run=data["runs"][0]
     rules=run["tool"]["driver"]["rules"]
     assert {r["id"] for r in rules}=={"regrava/secrets","regrava/injection","regrava/configuration"}
+    assert [r["ruleId"] for r in run["results"]]==["regrava/secrets","regrava/injection","regrava/configuration","regrava/configuration"]
     levels=[r["level"] for r in run["results"]]
     assert levels==["error","warning","note","note"]
     loc=run["results"][0]["locations"][0]["physicalLocation"]
@@ -28,6 +29,8 @@ def test_sarif_structure_and_levels():
 def test_sarif_redacts_secrets():
     out=ReportBuilder.to_sarif(_result())
     assert "sk-live-1234567890abcdef" not in out
+    assert "sk-ant-1234567890abcdef" not in out
+    assert "github_pat_1234567890abcdef" not in out
     assert "supersecretvalue123" not in out
     assert "[REDACTED]" in out
 
