@@ -8,3 +8,6 @@ contact_links:
 
 
 
+  - name: Contributing guide
+    url: https://github.com/Myparadox-creator/REGRAVA/blob/main/CONTRIBUTING.md
+    about: Read the contributing guide before opening an issue.
