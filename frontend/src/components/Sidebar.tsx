@@ -59,6 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'security', label: 'Security', icon: ShieldCheck },
     { id: 'repos', label: 'Repos', icon: FolderGit2 },
     { id: 'pulls', label: 'PRs', icon: GitPullRequest },
+    { id: 'issues', label: 'Issues', icon: CircleDot },
     { id: 'assistant', label: 'REVA', icon: Sparkles },
     {
       id: 'findings',
@@ -212,9 +213,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               key={item.id}
               onClick={() => handleSelectTab(item.id)}
-              className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-lg text-[10px] font-medium transition-colors relative min-w-[52px] ${
+              className={`flex min-w-0 flex-1 flex-col items-center justify-center py-1 px-0.5 rounded-lg text-[9px] font-medium transition-colors relative ${
                 isActive ? 'text-[#896EFF]' : 'text-[#707783] hover:text-[#D1D5DC]'
               }`}
+              aria-label={item.id === 'issues' ? 'Issues - Issue Sentinel' : item.label}
             >
               <div className="relative">
                 <Icon className={`w-4 h-4 mb-0.5 ${isActive ? 'text-[#896EFF]' : 'text-[#707783]'}`} />
@@ -224,7 +226,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </span>
                 )}
               </div>
-              <span className={`tracking-tight ${isActive ? 'font-bold' : ''}`}>{item.label}</span>
+              <span className={`max-w-full truncate tracking-tight ${isActive ? 'font-bold' : ''}`}>{item.label}</span>
             </button>
           );
         })}
@@ -232,7 +234,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* More / Menu Drawer Toggle button on bottom bar */}
         <button
           onClick={onOpenMobile}
-          className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-lg text-[10px] font-medium transition-colors min-w-[52px] ${
+          className={`flex min-w-0 flex-1 flex-col items-center justify-center py-1 px-0.5 rounded-lg text-[9px] font-medium transition-colors ${
             isMobileOpen || currentTab === 'history' || currentTab === 'settings'
               ? 'text-[#896EFF]'
               : 'text-[#707783] hover:text-[#D1D5DC]'
@@ -240,7 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-label="Open more menu"
         >
           <Menu className="w-4 h-4 mb-0.5" />
-          <span className="tracking-tight">More</span>
+          <span className="max-w-full truncate tracking-tight">More</span>
         </button>
       </nav>
     </>

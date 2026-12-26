@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { FindingDetailModal } from './components/FindingDetailModal';
@@ -53,6 +53,13 @@ import {
   fetchIncomingNotifications,
   dismissIncomingNotifications,
 } from './services/api';
+import {
+  getEmptyPRReviewState,
+  isCurrentPullRequestSelection,
+  getRepositorySelectionState,
+  isCurrentSession,
+  isCurrentRepositorySelection,
+} from './repositorySelection';
 
 const VALID_TABS = ['overview', 'security', 'repos', 'pulls', 'issues', 'findings', 'assistant', 'history', 'settings'];
 
@@ -190,13 +197,72 @@ export function App() {
       return;
     }
 
-    setSelectedRepo(targetRepo);
+    beginRepositorySelection(targetRepo);
     setCurrentTab('issues');
   };
   const [githubAppStatus, setGithubAppStatus] = useState<GitHubAppStatus | null>(null);
   const [prReviewsBundle, setPrReviewsBundle] = useState<PRReviewsBundle | null>(null);
   const [activeReviewJob, setActiveReviewJob] = useState<ReviewJobRecord | null>(null);
   const [repoSettings, setRepoSettings] = useState<RepoReviewSettings | null>(null);
+  const repoSelectionGenerationRef = useRef(0);
+  const selectedRepoRef = useRef<RepositoryItem | null>(null);
+  const selectedPRNumberRef = useRef<number | null>(null);
+  const sessionGenerationRef = useRef(0);
+  const currentAnalysisRef = useRef(currentAnalysis);
+  currentAnalysisRef.current = currentAnalysis;
+
+  const beginRepositorySelection = (repo: RepositoryItem, requestedPRNumber?: number) => {
+    const generation = ++repoSelectionGenerationRef.current;
+    const next = getRepositorySelectionState(
+      currentAnalysisRef.current,
+      selectedRepoRef.current?.full_name ?? null,
+      repo.full_name,
+      requestedPRNumber,
+      selectedPRNumberRef.current
+    );
+    selectedRepoRef.current = repo;
+    selectedPRNumberRef.current = next.selectedPRNumber;
+    setSelectedRepo(repo);
+
+    if (!next.sameRepository) {
+      setPullRequests([]);
+      setRepoSettings(null);
+    }
+    if (!next.currentAnalysis) {
+      setCurrentAnalysis(null);
+      setSelectedFinding(null);
+    }
+    if (!next.preserveReviewState) {
+      setPrReviewsBundle(null);
+      setActiveReviewJob(null);
+    }
+    setIsLoading(false);
+
+    return generation;
+  };
+
+  const isCurrentSelection = (generation: number, owner: string, repo: string) =>
+    isCurrentRepositorySelection(
+      repoSelectionGenerationRef.current,
+      generation,
+      selectedRepoRef.current?.full_name ?? null,
+      `${owner}/${repo}`
+    );
+
+  const isCurrentPRSelection = (
+    generation: number,
+    owner: string,
+    repo: string,
+    prNumber: number
+  ) =>
+    isCurrentPullRequestSelection(
+      repoSelectionGenerationRef.current,
+      generation,
+      selectedRepoRef.current?.full_name ?? null,
+      `${owner}/${repo}`,
+      selectedPRNumberRef.current,
+      prNumber
+    );
 
   // Sync tab changes to URL hash and browser history
   const setCurrentTab = (tab: string, pushHistory = true) => {
@@ -249,39 +315,71 @@ export function App() {
   }, []);
 
   const checkAuth = async () => {
+    const sessionGeneration = ++sessionGenerationRef.current;
+    repoSelectionGenerationRef.current += 1;
+    selectedRepoRef.current = null;
+    selectedPRNumberRef.current = null;
+    setSecurityPosture(null);
     try {
       const data = await fetchAuthStatus();
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
       if (data.authenticated && data.user) {
         setIsAuthenticated(true);
         setUser(data.user);
         setGithubAccount(data.github_account);
-        loadInitialData(data.github_account);
+        void loadInitialData(data.github_account, sessionGeneration);
       } else {
         setIsAuthenticated(false);
+        setRepositories([]);
+        repoSelectionGenerationRef.current += 1;
+        selectedRepoRef.current = null;
+        selectedPRNumberRef.current = null;
+        setSelectedRepo(null);
+        setPullRequests([]);
+        setCurrentAnalysis(null);
+        setSelectedFinding(null);
+        setPrReviewsBundle(null);
+        setActiveReviewJob(null);
+        setRepoSettings(null);
       }
     } catch {
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
       // If error or unauthenticated, prompt auth
       setIsAuthenticated(false);
     } finally {
-      setIsAuthChecking(false);
+      if (isCurrentSession(sessionGenerationRef.current, sessionGeneration)) {
+        setIsAuthChecking(false);
+      }
     }
   };
 
   const loadPostureData = async () => {
+    const sessionGeneration = sessionGenerationRef.current;
     try {
       const post = await fetchSecurityPosture();
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
       setSecurityPosture(post);
     } catch {
       // Ignore background posture fetch failures
     }
   };
 
-  const loadInitialData = async (activeAccount?: GitHubAccount | null) => {
+  const loadInitialData = async (
+    activeAccount: GitHubAccount | null | undefined,
+    sessionGeneration: number
+  ) => {
     try {
-      fetchGitHubAppStatus().then(setGithubAppStatus).catch(() => {});
+      fetchGitHubAppStatus()
+        .then((status) => {
+          if (isCurrentSession(sessionGenerationRef.current, sessionGeneration)) {
+            setGithubAppStatus(status);
+          }
+        })
+        .catch(() => {});
       let repos = await fetchAuthorizedRepositories();
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
 
-      const account = activeAccount !== undefined ? activeAccount : githubAccount;
+      const account = activeAccount;
       if (account?.authorized_repos && account.authorized_repos.length > 0) {
         const isDemoSet = repos.length === 0 || repos.every((r) => r.full_name.startsWith('demo-org/'));
         if (isDemoSet) {
@@ -305,22 +403,37 @@ export function App() {
         }
       }
 
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
       setRepositories(repos);
       if (repos.length > 0) {
-        const primaryRepo = repos[0];
-        setSelectedRepo(primaryRepo);
+        const primaryRepo = repos.find(
+          (repo) => repo.full_name.toLowerCase() === selectedRepoRef.current?.full_name.toLowerCase()
+        ) ?? repos[0];
+        const selectionGeneration = beginRepositorySelection(primaryRepo);
         const pulls = await fetchRepoPullRequests(primaryRepo.owner, primaryRepo.name);
-        setPullRequests(pulls);
+        if (
+          isCurrentSession(sessionGenerationRef.current, sessionGeneration) &&
+          isCurrentSelection(selectionGeneration, primaryRepo.owner, primaryRepo.name)
+        ) {
+          setPullRequests(pulls);
+          const initialSelection = selectedPRNumberRef.current === null;
+          const prNumber = selectedPRNumberRef.current ?? pulls[0]?.number ?? null;
+          selectedPRNumberRef.current = prNumber;
 
-        // Pre-run or load initial demo analysis for showcase if on PR #42
-        if (pulls.some((p) => p.number === 42)) {
-          runScan(primaryRepo.owner, primaryRepo.name, 42);
+          // Only pre-run the demo analysis when no analysis or requested PR was retained.
+          if (initialSelection && pulls.some((p) => p.number === 42)) {
+            void runScan(primaryRepo.owner, primaryRepo.name, 42);
+          } else if (prNumber !== null) {
+            void loadPRReviewsFor(primaryRepo.owner, primaryRepo.name, prNumber, selectionGeneration);
+          }
         }
       }
       const hist = await fetchAnalysisHistory();
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
       setHistory(hist);
       await loadPostureData();
     } catch (err: any) {
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
       if (err.message && err.message.includes('Authentication required')) {
         checkAuth();
       } else {
@@ -329,14 +442,19 @@ export function App() {
     }
   };
 
-  const loadPRReviewsFor = async (owner: string, repo: string, prNumber: number) => {
+  const loadPRReviewsFor = async (
+    owner: string,
+    repo: string,
+    prNumber: number,
+    expectedGeneration = repoSelectionGenerationRef.current
+  ) => {
+    if (!isCurrentSelection(expectedGeneration, owner, repo)) return;
     try {
       const bundle = await fetchPRReviews(owner, repo, prNumber);
+      if (!isCurrentPRSelection(expectedGeneration, owner, repo, prNumber)) return;
       setPrReviewsBundle(bundle);
       setRepoSettings(bundle.settings);
-      if (bundle.latest_job) {
-        setActiveReviewJob(bundle.latest_job);
-      }
+      setActiveReviewJob(bundle.latest_job);
     } catch {
       // Ignore background fetch errors
     }
@@ -348,9 +466,12 @@ export function App() {
     prNumber: number,
     options?: { force_re_review?: boolean; dry_run?: boolean }
   ) => {
+    const selectionGeneration = repoSelectionGenerationRef.current;
+    selectedPRNumberRef.current = prNumber;
     setAppError(null);
     try {
       let job = await startPullRequestReview(owner, repo, prNumber, options);
+      if (!isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) return;
       setActiveReviewJob(job);
 
       const terminalStates = new Set(['published', 'dry_run', 'failed', 'already_reviewed']);
@@ -358,6 +479,7 @@ export function App() {
       while (!terminalStates.has(job.state) && attempts < 45) {
         await new Promise((resolve) => setTimeout(resolve, 900));
         job = await fetchReviewJobProgress(job.job_id);
+        if (!isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) return;
         setActiveReviewJob(job);
         attempts += 1;
       }
@@ -365,51 +487,66 @@ export function App() {
       if (job.analysis_id) {
         try {
           const syncedAnalysis = await fetchPRAnalysis(job.analysis_id);
+          if (!isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) return;
           setCurrentAnalysis(syncedAnalysis);
         } catch {
           // Ignore if analysis was skipped before completion
         }
       }
 
-      await loadPRReviewsFor(owner, repo, prNumber);
+      await loadPRReviewsFor(owner, repo, prNumber, selectionGeneration);
+      if (!isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) return;
       const updatedHist = await fetchAnalysisHistory();
+      if (!isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) return;
       setHistory(updatedHist);
       loadPostureData();
 
-      if (job.state === 'failed' && job.error_message) {
+      if (isCurrentPRSelection(selectionGeneration, owner, repo, prNumber) && job.state === 'failed' && job.error_message) {
         setAppError(job.error_message);
       }
     } catch (err: any) {
-      setAppError(err.message || 'Failed to run REGRAVA PR review');
+      if (isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) {
+        setAppError(err.message || 'Failed to run REGRAVA PR review');
+      }
     }
   };
 
   const handleRetryPublish = async (reviewRecordId: string) => {
+    const selectionGeneration = repoSelectionGenerationRef.current;
+    const repo = selectedRepoRef.current;
+    const prNumber = currentAnalysis?.pr_number || pullRequests[0]?.number;
     setAppError(null);
     try {
       await retryReviewPublication(reviewRecordId);
-      if (selectedRepo && (currentAnalysis?.pr_number || pullRequests[0]?.number)) {
-        await loadPRReviewsFor(
-          selectedRepo.owner,
-          selectedRepo.name,
-          currentAnalysis?.pr_number || pullRequests[0].number
-        );
+      if (
+        repo &&
+        prNumber &&
+        isCurrentPRSelection(selectionGeneration, repo.owner, repo.name, prNumber)
+      ) {
+        await loadPRReviewsFor(repo.owner, repo.name, prNumber, selectionGeneration);
       }
+      if (repo && prNumber && !isCurrentPRSelection(selectionGeneration, repo.owner, repo.name, prNumber)) return;
       const updatedHist = await fetchAnalysisHistory();
       setHistory(updatedHist);
     } catch (err: any) {
-      setAppError(err.message || 'Retry publication failed');
+      if (!repo || !prNumber || isCurrentPRSelection(selectionGeneration, repo.owner, repo.name, prNumber)) {
+        setAppError(err.message || 'Retry publication failed');
+      }
     }
   };
 
   const handleToggleAutoReview = async (owner: string, repo: string, enabled: boolean) => {
+    const selectionGeneration = repoSelectionGenerationRef.current;
     setAppError(null);
     try {
       const updated = await updateRepoReviewSettings(owner, repo, enabled);
+      if (!isCurrentSelection(selectionGeneration, owner, repo)) return;
       setRepoSettings(updated);
       setPrReviewsBundle((prev) => (prev ? { ...prev, settings: updated } : prev));
     } catch (err: any) {
-      setAppError(err.message || 'Failed to update automatic PR review setting');
+      if (isCurrentSelection(selectionGeneration, owner, repo)) {
+        setAppError(err.message || 'Failed to update automatic PR review setting');
+      }
     }
   };
 
@@ -419,18 +556,23 @@ export function App() {
     notes?: string,
     verificationEvidence?: string
   ) => {
+    const selectionGeneration = repoSelectionGenerationRef.current;
+    const repo = selectedRepoRef.current;
+    const prNumber = currentAnalysis?.pr_number || pullRequests[0]?.number;
     setAppError(null);
     try {
       await updateFindingLifecycleStatus(recordId, status, notes, verificationEvidence);
-      if (selectedRepo && (currentAnalysis?.pr_number || pullRequests[0]?.number)) {
-        await loadPRReviewsFor(
-          selectedRepo.owner,
-          selectedRepo.name,
-          currentAnalysis?.pr_number || pullRequests[0].number
-        );
+      if (
+        repo &&
+        prNumber &&
+        isCurrentPRSelection(selectionGeneration, repo.owner, repo.name, prNumber)
+      ) {
+        await loadPRReviewsFor(repo.owner, repo.name, prNumber, selectionGeneration);
       }
     } catch (err: any) {
-      setAppError(err.message || 'Failed to update finding lifecycle status');
+      if (!repo || !prNumber || isCurrentPRSelection(selectionGeneration, repo.owner, repo.name, prNumber)) {
+        setAppError(err.message || 'Failed to update finding lifecycle status');
+      }
     }
   };
 
@@ -453,6 +595,11 @@ export function App() {
   };
 
   const handleLogout = async () => {
+    sessionGenerationRef.current += 1;
+    repoSelectionGenerationRef.current += 1;
+    selectedRepoRef.current = null;
+    selectedPRNumberRef.current = null;
+    setSecurityPosture(null);
     try {
       await logout();
     } catch {
@@ -463,6 +610,12 @@ export function App() {
     setUser(null);
     setGithubAccount(null);
     setRepositories([]);
+    setSelectedRepo(null);
+    setPullRequests([]);
+    setSelectedFinding(null);
+    setPrReviewsBundle(null);
+    setActiveReviewJob(null);
+    setRepoSettings(null);
     setCurrentAnalysis(null);
   };
 
@@ -497,18 +650,26 @@ export function App() {
   };
 
   const runScan = async (owner: string, repo: string, prNumber: number) => {
+    const selectionGeneration = repoSelectionGenerationRef.current;
+    selectedPRNumberRef.current = prNumber;
     setIsLoading(true);
     setAppError(null);
     try {
       const analysis = await runPullRequestAnalysis(owner, repo, prNumber);
+      if (!isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) return;
       setCurrentAnalysis(analysis);
       const updatedHistory = await fetchAnalysisHistory();
+      if (!isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) return;
       setHistory(updatedHistory);
       loadPostureData();
     } catch (err: any) {
-      setAppError(err.message || 'Scan failed');
+      if (isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) {
+        setAppError(err.message || 'Scan failed');
+      }
     } finally {
-      setIsLoading(false);
+      if (isCurrentPRSelection(selectionGeneration, owner, repo, prNumber)) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -538,14 +699,27 @@ export function App() {
     }
   };
 
-  const handleSelectRepo = async (repo: RepositoryItem) => {
-    setSelectedRepo(repo);
+  const handleSelectRepo = async (repo: RepositoryItem, requestedPRNumber?: number) => {
+    const selectionGeneration = beginRepositorySelection(repo, requestedPRNumber);
     try {
       const pulls = await fetchRepoPullRequests(repo.owner, repo.name);
+      if (!isCurrentSelection(selectionGeneration, repo.owner, repo.name)) return;
       setPullRequests(pulls);
+      const prNumber = selectedPRNumberRef.current ?? pulls[0]?.number ?? null;
+      selectedPRNumberRef.current = prNumber;
       setCurrentTab('pulls');
+      if (prNumber !== null) {
+        await loadPRReviewsFor(repo.owner, repo.name, prNumber, selectionGeneration);
+      } else {
+        const emptyReviewState = getEmptyPRReviewState();
+        setPrReviewsBundle(emptyReviewState.prReviewsBundle);
+        setActiveReviewJob(emptyReviewState.activeReviewJob);
+        setRepoSettings(emptyReviewState.repoSettings);
+      }
     } catch (err: any) {
-      setAppError(err.message || 'Failed to fetch PRs for repository');
+      if (isCurrentSelection(selectionGeneration, repo.owner, repo.name)) {
+        setAppError(err.message || 'Failed to fetch PRs for repository');
+      }
     }
   };
 
@@ -567,8 +741,18 @@ export function App() {
     notes?: string
   ) => {
     if (!currentAnalysis) return;
+    const selectionGeneration = repoSelectionGenerationRef.current;
+    const analysisRepoName = currentAnalysis.repo_name;
+    const analysisPRNumber = currentAnalysis.pr_number;
+    const analysisId = currentAnalysis.id;
     try {
-      await updateFindingReview(currentAnalysis.id, findingId, status, notes);
+      await updateFindingReview(analysisId, findingId, status, notes);
+      if (!isCurrentPRSelection(
+        selectionGeneration,
+        analysisRepoName.split('/')[0] || '',
+        analysisRepoName.split('/')[1] || '',
+        analysisPRNumber
+      )) return;
 
       // Update in currentAnalysis
       setCurrentAnalysis((prev) => {
@@ -591,7 +775,16 @@ export function App() {
       // Refresh posture scores
       loadPostureData();
     } catch (err: any) {
-      setAppError(err.message || 'Failed to update finding status');
+      if (
+        isCurrentPRSelection(
+          selectionGeneration,
+          analysisRepoName.split('/')[0] || '',
+          analysisRepoName.split('/')[1] || '',
+          analysisPRNumber
+        )
+      ) {
+        setAppError(err.message || 'Failed to update finding status');
+      }
     }
   };
 
@@ -701,7 +894,7 @@ export function App() {
             <RepositoriesPage
               repositories={repositories}
               isLoading={isLoading}
-              onRefresh={loadInitialData}
+              onRefresh={() => loadInitialData(githubAccount, sessionGenerationRef.current)}
               onSelectRepo={handleSelectRepo}
               onConnectGitHub={() => setCurrentTab('settings')}
               onAnalyzeSecurity={handleAnalyzeSecurityForRepo}
@@ -769,20 +962,25 @@ export function App() {
                 setHistory(hist);
               }}
               onSelectHistoryItem={async (item) => {
+                const matchedRepo = repositories.find(
+                  (r) => r.full_name.toLowerCase() === item.repo_name.toLowerCase()
+                );
+                if (!matchedRepo) return;
+                const selectionPromise = handleSelectRepo(matchedRepo, item.pr_number);
+                const selectionGeneration = repoSelectionGenerationRef.current;
                 try {
                   const full = await fetchPRAnalysis(item.id);
+                  if (!isCurrentPRSelection(selectionGeneration, matchedRepo.owner, matchedRepo.name, item.pr_number)) return;
                   setCurrentAnalysis(full);
-                  const matchedRepo = repositories.find(
-                    (r) => r.full_name.toLowerCase() === item.repo_name.toLowerCase()
-                  );
-                  if (matchedRepo) {
-                    setSelectedRepo(matchedRepo);
-                    await loadPRReviewsFor(matchedRepo.owner, matchedRepo.name, item.pr_number);
-                  }
+                  await selectionPromise;
+
+                  if (!isCurrentPRSelection(selectionGeneration, matchedRepo.owner, matchedRepo.name, item.pr_number)) return;
                 } catch {
                   // Fallback to tab navigation
                 }
-                setCurrentTab('pulls');
+                if (isCurrentPRSelection(selectionGeneration, matchedRepo.owner, matchedRepo.name, item.pr_number)) {
+                  setCurrentTab('pulls');
+                }
               }}
             />
           )}
