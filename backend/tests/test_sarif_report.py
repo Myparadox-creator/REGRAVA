@@ -31,7 +31,8 @@ def test_sarif_redacts_secrets():
     assert "[REDACTED]" in out
 
 def test_cli_sarif_demo():
-    proc=subprocess.run([sys.executable,"-m","app.cli","analyze","--demo","breaking","--format","sarif"],capture_output=True,text=True)
+    backend_dir=__file__.rsplit("/tests/",1)[0]
+    proc=subprocess.run([sys.executable,"-m","app.cli","analyze","--demo","breaking","--format","sarif"],capture_output=True,text=True,cwd=backend_dir)
     assert proc.returncode in (0,1), proc.stderr
     data=json.loads(proc.stdout[proc.stdout.index("{"):])
     assert data["version"]=="2.1.0"
