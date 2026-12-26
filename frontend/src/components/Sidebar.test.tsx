@@ -16,10 +16,10 @@ describe('Sidebar mobile navigation', () => {
 
     expect(markup).toContain('aria-label="Mobile Navigation"');
     expect(markup).toContain('aria-label="Issues - Issue Sentinel"');
-    const issueButton = markup.match(/<button(?=[^>]*aria-label="Issues - Issue Sentinel")[^>]*>/)?.[0];
+    const issueButton = markup.match(/<button(?=[^>]*aria-label="Issues - Issue Sentinel")[^>]*>[\s\S]*?<\/button>/)?.[0];
     expect(issueButton).toBeDefined();
     expect(issueButton).toContain('min-w-0 flex-1');
-    expect(markup).toContain('max-w-full truncate tracking-tight');
+    expect(issueButton).toContain('max-w-full truncate tracking-tight');
     expect(markup).toContain('Open more menu');
   });
 });
