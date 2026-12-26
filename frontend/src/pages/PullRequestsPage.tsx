@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import ExportReportButtons from "../components/ExportReportButtons";
 import {
   GitPullRequest,
   ShieldAlert,
@@ -167,7 +168,7 @@ export const PullRequestsPage: React.FC<PullRequestsPageProps> = ({
           <h1 className="text-xl font-bold text-[#F5F6F8] tracking-tight flex items-center gap-2">
             <GitPullRequest className="w-5 h-5 text-[#896EFF]" />
             Pull Request Analysis &amp; GitHub Reviewer
-          </h1>
+          </h1><div className="mt-3"><ExportReportButtons baseName="regrava-pr-analysis" title="REGRAVA PR Analysis Report" data={currentAnalysis} disabled={!currentAnalysis || isLoading || isJobRunning} disabledReason={isLoading || isJobRunning ? "Wait for the analysis to finish" : "Run a PR analysis first to export a report"} /></div>
           <p className="text-xs text-[#9299A5] mt-1">
             Pre-merge AST security scanning, API contract regression detection, and native GitHub PR review publication.
           </p>

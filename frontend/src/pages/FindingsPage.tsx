@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import ExportReportButtons from "../components/ExportReportButtons";
 import {
   Search,
   ArrowUpDown,
@@ -72,7 +73,7 @@ export const FindingsPage: React.FC<FindingsPageProps> = ({
         <h1 className="text-xl font-bold text-[#F5F6F8] tracking-tight flex items-center gap-2">
           <ShieldAlert className="w-5 h-5 text-[#896EFF]" />
           Security & Regression Findings
-        </h1>
+        </h1><div className="mt-3"><ExportReportButtons baseName="regrava-findings" title="REGRAVA Findings Report" data={{ count: filteredFindings.length, findings: filteredFindings }} disabled={filteredFindings.length === 0} disabledReason="No findings to export" /></div>
         <p className="text-xs text-[#9299A5] mt-1">
           Deterministic static analysis results across secrets, injections, auth checks, input validation, configurations, dependencies, and API contracts.
         </p>
