@@ -8,26 +8,52 @@ import {
 } from './repositorySelection';
 
 describe('repository selection state', () => {
-  it('clears repository-scoped findings and review state when switching repositories', () => {
-    const analysis = { repo_name: 'owner-a/repo-a', findings: [{ id: 'finding-a' }] };
-    const nextState = getRepositorySelectionState(analysis, analysis.repo_name, 'owner-b/repo-b');
+  it('clears analysis and review state when switching repositories', () => {
+    const analysis = { repo_name: 'owner-a/repo-a', pr_number: 7, findings: [{ id: 'finding-a' }] };
+    const nextState = getRepositorySelectionState(analysis, 'owner-a/repo-a', 'owner-b/repo-b', undefined, 7);
 
     expect(nextState).toEqual({
-      pullRequests: [],
-      selectedFinding: null,
-      prReviewsBundle: null,
-      activeReviewJob: null,
-      repoSettings: null,
+      sameRepository: false,
       currentAnalysis: null,
+      selectedPRNumber: null,
+      preserveReviewState: false,
     });
   });
 
-  it('preserves analysis for a case-insensitive match and rejects delayed results from older selections', () => {
-    const analysis = { repo_name: 'Owner/Repo' };
-
-    expect(getRepositorySelectionState(analysis, analysis.repo_name, 'owner/repo').currentAnalysis).toBe(analysis);
+  it('keeps the current analysis and PR when reselecting the same repository or refreshing', () => {
+    const analysis = { repo_name: 'Owner/Repo', pr_number: 21 };
+    expect(getRepositorySelectionState(analysis, 'OWNER/REPO', 'owner/repo', undefined, 21)).toEqual({
+      sameRepository: true,
+      currentAnalysis: analysis,
+      selectedPRNumber: 21,
+      preserveReviewState: true,
+    });
     expect(isCurrentRepositorySelection(2, 1, 'owner-b/repo-b', 'owner-a/repo-a')).toBe(false);
     expect(isCurrentRepositorySelection(2, 2, 'Owner-B/Repo-B', 'owner-b/repo-b')).toBe(true);
+  });
+
+  it('clears a different PR analysis when selecting a history item, and keeps the requested PR', () => {
+    const analysis = { repo_name: 'owner/repo', pr_number: 21 };
+    expect(getRepositorySelectionState(analysis, 'owner/repo', 'owner/repo', 22, 21)).toEqual({
+      sameRepository: true,
+      currentAnalysis: null,
+      selectedPRNumber: 22,
+      preserveReviewState: false,
+    });
+    expect(getRepositorySelectionState(analysis, 'owner/repo', 'owner/repo', 21, 21).currentAnalysis).toBe(analysis);
+  });
+
+  it('never retains a previous session analysis when the previous repository reference has been reset', () => {
+    const analysis = { repo_name: 'owner/repo', pr_number: 21 };
+    expect(getRepositorySelectionState(analysis, null, 'owner/repo', undefined, null).currentAnalysis).toBeNull();
+  });
+
+  it('does not retain a review bundle for a different PR even when preserving analysis', () => {
+    const analysis = { repo_name: 'owner/repo', pr_number: 21 };
+    const next = getRepositorySelectionState(analysis, 'owner/repo', 'owner/repo', undefined, 22);
+    expect(next.selectedPRNumber).toBe(21);
+    expect(next.currentAnalysis).toBe(analysis);
+    expect(next.preserveReviewState).toBe(false);
   });
 
   it('keeps review state empty when the selected repository has no pull requests', () => {
