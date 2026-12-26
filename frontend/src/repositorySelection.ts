@@ -6,19 +6,27 @@ export function getEmptyPRReviewState() {
   };
 }
 
-export function getRepositorySelectionState<TAnalysis>(
+export function getRepositorySelectionState<TAnalysis extends { repo_name: string; pr_number: number }>(
   currentAnalysis: TAnalysis | null,
-  analysisRepoName: string | null | undefined,
-  repoFullName: string
+  previousRepoFullName: string | null,
+  repoFullName: string,
+  requestedPRNumber?: number,
+  previousPRNumber: number | null = null
 ) {
+  const sameRepository = previousRepoFullName?.toLowerCase() === repoFullName.toLowerCase();
+  const preservedAnalysis =
+    sameRepository &&
+    currentAnalysis &&
+    currentAnalysis.repo_name.toLowerCase() === repoFullName.toLowerCase() &&
+    (requestedPRNumber === undefined || requestedPRNumber === currentAnalysis.pr_number)
+      ? currentAnalysis
+      : null;
+  const selectedPRNumber = requestedPRNumber ?? preservedAnalysis?.pr_number ?? null;
   return {
-    pullRequests: [],
-    selectedFinding: null,
-    ...getEmptyPRReviewState(),
-    currentAnalysis:
-      currentAnalysis && analysisRepoName?.toLowerCase() === repoFullName.toLowerCase()
-        ? currentAnalysis
-        : null,
+    sameRepository,
+    currentAnalysis: preservedAnalysis,
+    selectedPRNumber,
+    preserveReviewState: sameRepository && selectedPRNumber !== null && selectedPRNumber === previousPRNumber,
   };
 }
 
