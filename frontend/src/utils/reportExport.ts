@@ -1,7 +1,7 @@
 export type ReportFormat = "json" | "markdown";
 
 function escapeMarkdown(value: string): string {
-  return value.replace(/\|/g, "\\\\|").replace(/\r?\n/g, "<br>");
+  return value.replace(/[\\`*_[\]{}()#+.!<>|~-]/g, "\\$&").replace(/\r?\n/g, "<br>");
 }
 
 function renderValue(value: unknown, depth: number): string[] {
