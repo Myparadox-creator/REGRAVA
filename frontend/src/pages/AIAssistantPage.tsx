@@ -1,3 +1,4 @@
+import { citationLabel, citationUrl } from "../utils/citationLink";
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
@@ -210,6 +211,8 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   onSelectFinding: _onSelectFinding,
 }) => {
   // Conversation state
+  const [copiedCitation, setCopiedCitation] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [conversations, setConversations] = useState<AssistantConversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [activeConversation, setActiveConversation] = useState<AssistantConversation | null>(null);
@@ -957,19 +960,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                             Sources & Evidence
                           </span>
                           <div className="flex flex-wrap gap-1.5">
-                            {msg.sources.map((src, sIdx) => (
-                              <span
-                                key={sIdx}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#14171E] border border-[#252932] font-mono text-[11px] text-[#A37BFF]"
-                              >
-                                <Code2 className="w-3 h-3 text-[#7657FF]" />
-                                <span>
-                                  {src.file}
-                                  {src.line ? `:${src.line}` : ''}
-                                  {src.end_line ? `-${src.end_line}` : ''}
-                                </span>
-                              </span>
-                            ))}
+                            {msg.sources.map((src, sIdx) => { const meta = msg.metadata; const url = citationUrl(meta?.repo ?? activeConversation?.selected_repo, src, meta?.head_sha ?? meta?.ref); const label = citationLabel(src); const cid = msg.id + ":" + sIdx; const cls = "inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#14171E] border border-[#252932] hover:border-[#7657FF]/60 font-mono text-[11px] text-[#A37BFF] hover:text-white transition-colors cursor-pointer"; const markCopied = () => { setCopiedCitation(cid); if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current); copiedTimerRef.current = setTimeout(() => setCopiedCitation(null), 1500); }; return url ? (<a key={cid} href={url} target="_blank" rel="noreferrer" className={cls} title={"Open " + label + " on GitHub"}><Code2 className="w-3 h-3" /><span>{label}</span><ExternalLink className="w-3 h-3 text-[#7657FF]" /></a>) : (<button key={cid} type="button" className={cls} title="Copy citation" onClick={async () => { try { await navigator.clipboard.writeText(label); markCopied(); } catch { const ta = document.createElement("textarea"); ta.value = label; document.body.appendChild(ta); ta.select(); try { if (document.execCommand("copy")) markCopied(); } catch { /* copy unavailable */ } finally { ta.remove(); } } }}><Code2 className="w-3 h-3 text-[#7657FF]" /><span>{copiedCitation === cid ? "Copied!" : label}</span></button>); })}
                           </div>
                         </div>
                       )}
