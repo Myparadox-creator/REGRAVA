@@ -436,6 +436,10 @@ jobs:
 
 ---
 
+
+
+SARIF 2.1.0 output for GitHub Code Scanning: `cd backend && python -m app.cli analyze --demo breaking --format sarif > report.sarif`
+
 ## 🗺️ Project Structure
 
 ```
