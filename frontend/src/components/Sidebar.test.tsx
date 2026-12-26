@@ -15,9 +15,11 @@ describe('Sidebar mobile navigation', () => {
     );
 
     expect(markup).toContain('aria-label="Mobile Navigation"');
-    expect(markup).toContain('aria-label="Issue Sentinel"');
-    expect(markup).toContain('>Issues</span>');
-    expect(markup).toContain('min-w-0 flex-1');
+    expect(markup).toContain('aria-label="Issues - Issue Sentinel"');
+    const issueButton = markup.match(/<button(?=[^>]*aria-label="Issues - Issue Sentinel")[^>]*>/)?.[0];
+    expect(issueButton).toBeDefined();
+    expect(issueButton).toContain('min-w-0 flex-1');
+    expect(markup).toContain('max-w-full truncate tracking-tight');
     expect(markup).toContain('Open more menu');
   });
 });

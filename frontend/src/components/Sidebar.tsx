@@ -216,7 +216,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className={`flex min-w-0 flex-1 flex-col items-center justify-center py-1 px-0.5 rounded-lg text-[9px] font-medium transition-colors relative ${
                 isActive ? 'text-[#896EFF]' : 'text-[#707783] hover:text-[#D1D5DC]'
               }`}
-              aria-label={item.id === 'issues' ? 'Issue Sentinel' : item.label}
+              aria-label={item.id === 'issues' ? 'Issues - Issue Sentinel' : item.label}
             >
               <div className="relative">
                 <Icon className={`w-4 h-4 mb-0.5 ${isActive ? 'text-[#896EFF]' : 'text-[#707783]'}`} />
@@ -226,7 +226,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </span>
                 )}
               </div>
-              <span className={`tracking-tight whitespace-nowrap ${isActive ? 'font-bold' : ''}`}>{item.label}</span>
+              <span className={`max-w-full truncate tracking-tight ${isActive ? 'font-bold' : ''}`}>{item.label}</span>
             </button>
           );
         })}
@@ -242,7 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-label="Open more menu"
         >
           <Menu className="w-4 h-4 mb-0.5" />
-          <span className="tracking-tight whitespace-nowrap">More</span>
+          <span className="max-w-full truncate tracking-tight">More</span>
         </button>
       </nav>
     </>

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   getEmptyPRReviewState,
   getRepositorySelectionState,
+  isCurrentPullRequestSelection,
+  isCurrentSession,
   isCurrentRepositorySelection,
 } from './repositorySelection';
 
@@ -63,5 +65,54 @@ describe('repository selection state', () => {
     await request;
 
     expect(state.currentAnalysis).toBeNull();
+  });
+
+  it('does not apply review data delayed from an earlier PR in the same repository', async () => {
+    let activePRNumber = 21;
+    const state = { reviewPRNumber: null as number | null };
+    let resolveResponse!: (prNumber: number) => void;
+    const delayedResponse = new Promise<number>((resolve) => {
+      resolveResponse = resolve;
+    });
+    const request = delayedResponse.then((prNumber) => {
+      if (
+        isCurrentPullRequestSelection(
+          3,
+          3,
+          'owner/repo',
+          'owner/repo',
+          activePRNumber,
+          prNumber
+        )
+      ) {
+        state.reviewPRNumber = prNumber;
+      }
+    });
+
+    activePRNumber = 22;
+    resolveResponse(21);
+    await request;
+
+    expect(state.reviewPRNumber).toBeNull();
+  });
+
+  it('does not repopulate repositories from an initial load after the session changes', async () => {
+    let sessionGeneration = 3;
+    const state = { repositories: [] as string[] };
+    let resolveResponse!: (repositories: string[]) => void;
+    const delayedResponse = new Promise<string[]>((resolve) => {
+      resolveResponse = resolve;
+    });
+    const request = delayedResponse.then((repositories) => {
+      if (isCurrentSession(sessionGeneration, 3)) {
+        state.repositories = repositories;
+      }
+    });
+
+    sessionGeneration = 4;
+    resolveResponse(['old-account/repo']);
+    await request;
+
+    expect(state.repositories).toEqual([]);
   });
 });

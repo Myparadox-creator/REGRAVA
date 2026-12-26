@@ -33,3 +33,28 @@ export function isCurrentRepositorySelection(
     currentRepoFullName?.toLowerCase() === expectedRepoFullName.toLowerCase()
   );
 }
+
+export function isCurrentPullRequestSelection(
+  currentGeneration: number,
+  expectedGeneration: number,
+  currentRepoFullName: string | null,
+  expectedRepoFullName: string,
+  currentPRNumber: number | null,
+  expectedPRNumber: number
+): boolean {
+  return (
+    isCurrentRepositorySelection(
+      currentGeneration,
+      expectedGeneration,
+      currentRepoFullName,
+      expectedRepoFullName
+    ) && currentPRNumber === expectedPRNumber
+  );
+}
+
+export function isCurrentSession(
+  currentGeneration: number,
+  expectedGeneration: number
+): boolean {
+  return currentGeneration === expectedGeneration;
+}
