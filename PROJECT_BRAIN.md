@@ -232,8 +232,8 @@ REGRAVA/
 │   │   │   ├── test_evidence.py      # Detects test coverage for modified symbols
 │   │   │   └── typescript_parser.py  # TypeScript / React client AST extractor
 │   │   ├── api/                      # REST API Endpoints
-│   │   │   ├── ai_steering.py        # /api/steering/prompt & /api/steering/audit
-│   │   │   ├── analysis.py           # /api/analysis/pr, /api/analysis/history
+│   │   │   ├── ai_steering.py        # /api/analysis/.../steer-prompt & /api/ai/audit-review
+│   │   │   ├── analysis.py           # /api/analysis/analyze/repository, /api/analysis/{analysis_id}
 │   │   │   ├── assistant.py          # /api/assistant/chat, /stream, /conversations, /providers
 │   │   │   ├── auth.py               # /api/auth/google, /api/auth/github, /api/auth/me
 │   │   │   ├── demo.py               # /api/demo scenarios
@@ -271,7 +271,7 @@ REGRAVA/
 │   │   ├── cli.py                    # RepoSentinel CLI entrypoint
 │   │   ├── config.py                 # Application settings & environment variables
 │   │   └── main.py                   # ASGI application setup & router mounting
-│   ├── tests/                        # 86 Pytest Test Cases (15 Modules)
+│   ├── tests/                        # 178 Pytest Test Cases (16 Modules)
 │   │   ├── test_ai_auditor.py
 │   │   ├── test_api_endpoints.py
 │   │   ├── test_assistant_chat.py    # 9 tests: provider status, streaming, tools, anti-injection
@@ -280,6 +280,7 @@ REGRAVA/
 │   │   ├── test_git_reader.py
 │   │   ├── test_github_pr_reviewer.py# 13 tests: Strix layout, dual-token, webhooks, lifecycle
 │   │   ├── test_issue_sentinel.py    # Issue Sentinel grounding, actions & endpoints
+│   │   ├── test_notifications_and_workflows.py
 │   │   ├── test_pr_analysis.py
 │   │   ├── test_prompt_generator.py
 │   │   ├── test_python_parser.py
@@ -341,7 +342,7 @@ sequenceDiagram
     participant DB as Session DB / Stateless HMAC
 
     alt 1. Zero-Credential Demo Sandbox (1-Click)
-        User->>API: POST /api/auth/demo
+        User->>API: POST /api/auth/demo-login
         API->>DB: Create ephemeral user + HMAC Session Token
         API-->>User: Set-Cookie: session_token (HttpOnly)
     else 2. Google OAuth 2.0 / OIDC
@@ -361,7 +362,7 @@ sequenceDiagram
         API->>DB: Store repo permissions + Issue HMAC Session Token
         API-->>User: Set-Cookie + Redirect to /
     else 4. Personal Access Token (PAT) Fallback
-        User->>API: POST /api/auth/token (ghp_xxxx)
+        User->>API: POST /api/auth/github/token (ghp_xxxx)
         API->>OAuth: Verify token validity against api.github.com/user
         API->>DB: Save token in session
         API-->>User: Return authenticated session
@@ -395,55 +396,62 @@ The entire REGRAVA frontend is engineered to render cleanly on touchscreens and 
 ## 9. API Reference & Endpoint Specification
 
 ### Authentication (`/api/auth`)
-* `GET /api/auth/health` — Heartbeat check.
+* `GET /api/health` — Backend heartbeat check.
 * `GET /api/auth/me` — Returns current authenticated user, provider, and authorized repositories.
-* `POST /api/auth/demo` — Starts an instant zero-credential demo session.
+* `POST /api/auth/demo-login` — Starts an instant zero-credential demo session.
 * `GET /api/auth/google/url` — Returns configured Google OAuth consent URL.
 * `GET /api/auth/google/callback` — Handles Google OAuth code exchange.
-* `POST /api/auth/google/config` — Registers Google OAuth credentials in-app.
+* `POST /api/auth/google/configure` — Registers Google OAuth credentials in-app.
 * `GET /api/auth/github/url` — Returns GitHub OAuth authorization URL.
 * `GET /api/auth/github/callback` — Handles GitHub OAuth code exchange.
-* `POST /api/auth/github/config` — Registers GitHub OAuth credentials in-app.
-* `POST /api/auth/token` — Connects a direct GitHub Personal Access Token (PAT).
+* `POST /api/auth/github/configure` — Registers GitHub OAuth credentials in-app.
+* `POST /api/auth/github/token` — Connects a direct GitHub Personal Access Token (PAT).
 * `POST /api/auth/logout` — Revokes session token and clears cookies.
 
 ### Native GitHub Pull Request Reviewer (`/api/repos` & `/api/webhooks`)
 * `POST /api/repos/{owner}/{repo}/pulls/{number}/review` — Triggers an asynchronous or synchronous pull request review.
 * `GET /api/reviews/jobs/{job_id}` — Polls review job execution state, progress messages, and published result.
-* `GET /api/repos/{owner}/{repo}/pulls/{number}/review/latest` — Fetches the latest review status, commit SHA, and findings.
-* `GET /api/repos/{owner}/{repo}/settings` — Retrieves repository-level configuration (e.g. auto-review toggle).
-* `POST /api/repos/{owner}/{repo}/settings` — Updates repository-level configuration.
+* `GET /api/repos/{owner}/{repo}/pulls/{number}/reviews` — Lists review records for a pull request.
+* `GET /api/repos/{owner}/{repo}/review-settings` — Retrieves repository-level configuration (e.g. auto-review toggle).
+* `PUT /api/repos/{owner}/{repo}/review-settings` — Updates repository-level configuration.
 * `POST /api/webhooks/github` — GitHub App webhook receiver (`pull_request`, `issue_comment`, `installation`, `installation_repositories`).
 
 ### PR Analysis (`/api/analysis`)
-* `POST /api/analysis/pr` — Scans a pull request:
+* `POST /api/repos/{owner}/{repo}/pulls/{number}/analyze` — Scans a pull request:
   ```json
-  {
-    "repo_owner": "Myparadox-creator",
-    "repo_name": "REGRAVA",
-    "pr_number": 1
-  }
+  {}
   ```
 * `GET /api/analysis/history` — Lists all completed scan audits.
-* `GET /api/analysis/{analysis_id}` — Retrieves full findings, contract deltas, and test evidence for a scan.
-* `PATCH /api/analysis/findings/{finding_id}/status` — Updates triage status (`open`, `reviewed`, `dismissed`).
+* `GET /api/analysis/pr/{analysis_id}` — Retrieves full findings, contract deltas, and test evidence for a pull request scan.
+* `GET /api/analysis/{analysis_id}` — Retrieves a local repository scan when documenting repository-scan results.
+* `PATCH /api/analysis/pr/{analysis_id}/findings/{finding_id}` — Updates finding triage status (`open`, `reviewed`, `dismissed`).
 
 ### Security Posture & Fleet Audit (`/api/security`)
 * `GET /api/security/posture` — Returns fleet health score, letter grade, and 7-layer radar metrics.
+* `GET /api/security/repository/{owner}/{repo}` — Returns the security posture for a repository.
 * `POST /api/security/audit/{owner}/{repo}` — Triggers an on-demand 7-layer AST audit for a specific repository.
 
-### AI Prompt Steering & Review Auditor (`/api/steering`)
-* `POST /api/steering/prompt` — Generates a steered remediation prompt:
+### Issue Sentinel (`/api/repos` & `/api/issues`)
+* `GET /api/repos/{owner}/{repo}/issues` — Lists repository issues enriched with triage metadata.
+* `GET /api/repos/{owner}/{repo}/issues/settings` — Retrieves Issue Sentinel settings.
+* `POST /api/repos/{owner}/{repo}/issues/settings` — Updates Issue Sentinel settings.
+* `GET /api/repos/{owner}/{repo}/issues/{issue_number}` — Retrieves an issue with triage metadata.
+* `POST /api/repos/{owner}/{repo}/issues/{issue_number}/triage` — Runs Issue Sentinel analysis and triage.
+* `POST /api/repos/{owner}/{repo}/issues/{issue_number}/reopen` — Reopens an issue and records the reopen action.
+* `GET /api/issues/stats` — Returns repository Issue Sentinel statistics.
+* `GET /api/issues/triage-history` — Lists Issue Sentinel triage history.
+
+### AI Prompt Steering & Review Auditor
+* `POST /api/analysis/{analysis_id}/findings/{finding_id}/steer-prompt` — Generates a steered remediation prompt:
   ```json
   {
-    "analysis_id": "...",
-    "finding_id": "SEC-001",
     "target_tool": "cursor",
-    "include_negative_constraints": true,
-    "include_synthesized_test": true
+    "include_test_assertion": true,
+    "include_negative_constraints": true
   }
   ```
-* `POST /api/steering/audit` — Audits third-party AI review bot comments against AST facts.
+* `GET /api/analysis/{analysis_id}/findings/{finding_id}/steer-prompt` — Convenience prompt-generation endpoint.
+* `POST /api/ai/audit-review` — Audits third-party AI review bot comments against AST facts.
 
 ### REGRAVA AI Assistant (`/api/assistant`)
 * `GET /api/assistant/providers/status` — Checks current provider status (`gemini`, `openai`, `anthropic`), readiness, and setup URL.
@@ -509,7 +517,7 @@ The entire REGRAVA frontend is engineered to render cleanly on touchscreens and 
 
 ### Running Automated Test Suites
 
-* **Backend Unit & Integration Tests (86 cases across 15 test modules)**:
+* **Backend Unit & Integration Tests (178 cases across 16 test modules)**:
   ```bash
   cd backend
   $env:PYTHONPATH="."  # Windows PowerShell

@@ -294,7 +294,7 @@ source ../.venv/bin/activate
 pip install -r requirements.txt
 python -m uvicorn app.main:app --port 8000 --reload
 ```
-*Backend is live at `http://127.0.0.1:8000` (API Docs at `http://127.0.0.1:8000/docs`)*
+*Backend is live at `http://127.0.0.1:8000` (API Docs at `http://127.0.0.1:8000/api/docs`)*
 
 #### Terminal 2: Frontend Server (Vite)
 ```bash
@@ -345,12 +345,14 @@ GITHUB_FRONTEND_URL=http://localhost:5173
 REGRAVA includes an automated test suite covering all AST parsers, contract diffing, security analyzers, and API endpoints:
 
 ```bash
-# Run 86 Backend Pytest Tests (across 15 modules)
+# Run 178 Backend Pytest Tests (across 16 modules)
 cd backend
 python -m pytest -v
 ```
 
-```
+> **Illustrative sample output:** names and percentages may vary by test run and environment.
+
+```text
 tests/test_api_endpoints.py::test_health_endpoint                      PASSED [  6%]
 tests/test_auth_and_sessions.py::test_demo_login_and_session_cookie    PASSED [ 25%]
 tests/test_github_pr_reviewer.py::test_11_strix_style_review_format_and_pinned_summary PASSED [ 53%]
@@ -361,7 +363,7 @@ tests/test_security_analyzer.py::test_command_injection_detection      PASSED [ 
 tests/test_security_analyzer.py::test_xss_detection                    PASSED [ 88%]
 tests/test_typescript_parser.py::test_typescript_ast_property_access   PASSED [ 98%]
 tests/test_pr_analysis.py::test_analyze_pr_endpoint                    PASSED [100%]
-======================= 86 tests collected across 15 modules =======================
+======================= 178 tests collected across 16 modules =======================
 ```
 
 ```bash
@@ -465,7 +467,7 @@ REGRAVA/
 │   │   │   └── review_publisher_service.py # Dual-Token GitHub Review Publisher
 │   │   ├── cli.py                  # RepoSentinel CLI Entrypoint
 │   │   └── main.py                 # FastAPI Application Setup
-│   └── tests/                      # 86 Automated Backend Tests (15 modules)
+│   └── tests/                      # 178 Automated Backend Tests (16 modules)
 ├── frontend/                       # Modern React + Vite Dashboard
 │   ├── src/
 │   │   ├── components/             # Header, Sidebar, Modals
