@@ -4,7 +4,7 @@ Generates human-readable terminal output, structured JSON, and GitHub-ready Mark
 """
 
 import json
-import re
+import re; from urllib.parse import quote
 from typing import Dict, Any
 from app.models.analysis import AnalysisResult
 from app.models.finding import Severity
@@ -109,8 +109,8 @@ class ReportBuilder:
 
     _SARIF_LEVELS = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
     _SECRET_PATTERNS = [
-        re.compile(r"(sk-(?:live|test|proj)-)[A-Za-z0-9_-]+"),
-        re.compile(r"(gh[pousr]_)[A-Za-z0-9_]+",),
+        re.compile(r"(sk-(?:live|test|proj|ant)-)[A-Za-z0-9_-]+"),
+        re.compile(r"(gh[pousr]_|github_pat_)[A-Za-z0-9_]+",),
         re.compile(r"(AKIA)[A-Z0-9]{12,}"),
         re.compile(r"(Bearer\s+)[A-Za-z0-9._-]+", re.IGNORECASE),
         re.compile(r"((?:api[_-]?key|secret|token|password)\s*[:=]\s*)\S+", re.IGNORECASE),
@@ -144,10 +144,10 @@ class ReportBuilder:
             locations = []
             for ref in [r for r in (f.affected_file, f.changed_file) if r is not None]:
                 region = {"startLine": max(1, int(ref.line or 1))}
-                if getattr(ref, "symbol", None):
-                    region["snippet"] = {"text": cls._redact(ref.symbol)}
+                if getattr(ref, "context_snippet", None) or getattr(ref, "symbol", None):
+                    region["snippet"] = {"text": cls._redact(getattr(ref, "context_snippet", None) or ref.symbol)}
                 locations.append({"physicalLocation": {
-                    "artifactLocation": {"uri": ref.path},
+                    "artifactLocation": {"uri": quote(ref.path, safe="/")},
                     "region": region,
                 }})
             if not locations:
