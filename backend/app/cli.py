@@ -1,3 +1,4 @@
+
 """
 Command-line interface for RepoSentinel.
 Provides deterministic regression risk analysis for local Git repositories and CI workflows.
@@ -44,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze_parser.add_argument(
         "--format",
-        choices=["terminal", "json", "markdown"],
+        choices=["terminal", "json", "markdown", "sarif"],
         default="terminal",
         help="Output report format (default: 'terminal')",
     )
@@ -132,10 +133,12 @@ def run_cli(args_list: Optional[list] = None) -> int:
             # Format report
             if args.format == "json":
                 output_str = ReportBuilder.to_json(result)
-            elif args.format == "markdown":
-                output_str = ReportBuilder.to_markdown(result)
+        elif args.format == "sarif":
+            output_str = ReportBuilder.to_sarif(result)
+        elif args.format == "markdown":
+            output_str = ReportBuilder.to_markdown(result)
             else:
-                output_str = ReportBuilder.to_terminal(result)
+            output_str = ReportBuilder.to_terminal(result)
 
             # Write or print
             if args.output:
