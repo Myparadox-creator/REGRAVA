@@ -217,6 +217,13 @@ export function App() {
     selectedPRNumberRef.current = null;
     setSelectedRepo(repo);
 
+    if (!isDifferentRepo) {
+      setCurrentAnalysis(null);
+      setSelectedFinding(null);
+      setPrReviewsBundle(null);
+      setActiveReviewJob(null);
+      setIsLoading(false);
+    }
     if (isDifferentRepo) {
       const resetState = getRepositorySelectionState(
         currentAnalysis,
@@ -228,7 +235,7 @@ export function App() {
       setPrReviewsBundle(resetState.prReviewsBundle);
       setActiveReviewJob(resetState.activeReviewJob);
       setRepoSettings(resetState.repoSettings);
-      setCurrentAnalysis(resetState.currentAnalysis);
+      setCurrentAnalysis(null);
       setIsLoading(false);
     }
 
@@ -313,6 +320,7 @@ export function App() {
     repoSelectionGenerationRef.current += 1;
     selectedRepoRef.current = null;
     selectedPRNumberRef.current = null;
+    setSecurityPosture(null);
     try {
       const data = await fetchAuthStatus();
       if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
@@ -347,8 +355,10 @@ export function App() {
   };
 
   const loadPostureData = async () => {
+    const sessionGeneration = sessionGenerationRef.current;
     try {
       const post = await fetchSecurityPosture();
+      if (!isCurrentSession(sessionGenerationRef.current, sessionGeneration)) return;
       setSecurityPosture(post);
     } catch {
       // Ignore background posture fetch failures
@@ -411,6 +421,7 @@ export function App() {
         // Pre-run or load initial demo analysis for showcase if on PR #42
         if (
           isCurrentSession(sessionGenerationRef.current, sessionGeneration) &&
+          isCurrentSelection(selectionGeneration, primaryRepo.owner, primaryRepo.name) &&
           pulls.some((p) => p.number === 42)
         ) {
           runScan(primaryRepo.owner, primaryRepo.name, 42);
@@ -586,6 +597,7 @@ export function App() {
     repoSelectionGenerationRef.current += 1;
     selectedRepoRef.current = null;
     selectedPRNumberRef.current = null;
+    setSecurityPosture(null);
     try {
       await logout();
     } catch {
@@ -684,16 +696,18 @@ export function App() {
     }
   };
 
-  const handleSelectRepo = async (repo: RepositoryItem) => {
+  const handleSelectRepo = async (repo: RepositoryItem, requestedPRNumber?: number) => {
     const selectionGeneration = beginRepositorySelection(repo);
+    selectedPRNumberRef.current = requestedPRNumber ?? null;
     try {
       const pulls = await fetchRepoPullRequests(repo.owner, repo.name);
       if (!isCurrentSelection(selectionGeneration, repo.owner, repo.name)) return;
       setPullRequests(pulls);
-      selectedPRNumberRef.current = pulls[0]?.number ?? null;
+      const prNumber = requestedPRNumber ?? pulls[0]?.number ?? null;
+      selectedPRNumberRef.current = prNumber;
       setCurrentTab('pulls');
-      if (pulls.length > 0) {
-        await loadPRReviewsFor(repo.owner, repo.name, pulls[0].number, selectionGeneration);
+      if (prNumber !== null) {
+        await loadPRReviewsFor(repo.owner, repo.name, prNumber, selectionGeneration);
       } else {
         const emptyReviewState = getEmptyPRReviewState();
         setPrReviewsBundle(emptyReviewState.prReviewsBundle);
@@ -950,24 +964,21 @@ export function App() {
                   (r) => r.full_name.toLowerCase() === item.repo_name.toLowerCase()
                 );
                 if (!matchedRepo) return;
-                const selectionPromise = handleSelectRepo(matchedRepo);
+                const selectionPromise = handleSelectRepo(matchedRepo, item.pr_number);
                 const selectionGeneration = repoSelectionGenerationRef.current;
                 try {
                   const full = await fetchPRAnalysis(item.id);
                   if (!isCurrentSelection(selectionGeneration, matchedRepo.owner, matchedRepo.name)) return;
                   setCurrentAnalysis(full);
                   await selectionPromise;
-                  await loadPRReviewsFor(
-                    matchedRepo.owner,
-                    matchedRepo.name,
-                    item.pr_number,
-                    selectionGeneration
-                  );
+
                   if (!isCurrentSelection(selectionGeneration, matchedRepo.owner, matchedRepo.name)) return;
                 } catch {
                   // Fallback to tab navigation
                 }
-                setCurrentTab('pulls');
+                if (isCurrentSelection(selectionGeneration, matchedRepo.owner, matchedRepo.name)) {
+                  setCurrentTab('pulls');
+                }
               }}
             />
           )}
