@@ -1,3 +1,4 @@
+import { citationLabel, citationUrl } from "../utils/citationLink";
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
@@ -210,6 +211,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   onSelectFinding: _onSelectFinding,
 }) => {
   // Conversation state
+  const [copiedCitation, setCopiedCitation] = useState<string | null>(null);
   const [conversations, setConversations] = useState<AssistantConversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [activeConversation, setActiveConversation] = useState<AssistantConversation | null>(null);
@@ -957,19 +959,7 @@ export const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                             Sources & Evidence
                           </span>
                           <div className="flex flex-wrap gap-1.5">
-                            {msg.sources.map((src, sIdx) => (
-                              <span
-                                key={sIdx}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#14171E] border border-[#252932] font-mono text-[11px] text-[#A37BFF]"
-                              >
-                                <Code2 className="w-3 h-3 text-[#7657FF]" />
-                                <span>
-                                  {src.file}
-                                  {src.line ? `:${src.line}` : ''}
-                                  {src.end_line ? `-${src.end_line}` : ''}
-                                </span>
-                              </span>
-                            ))}
+                            {msg.sources.map((src, sIdx) => { const url = citationUrl(activeConversation?.selected_repo, src); const label = citationLabel(src); const cls = "inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#14171E] hover:bg-[#1A1E28] border border-[#252932] hover:border-[#7657FF]/60 font-mono text-[11px] text-[#A37BFF] hover:text-white transition-colors cursor-pointer"; return url ? (<a key={sIdx} href={url} target="_blank" rel="noreferrer" className={cls} title={"Open " + label + " on GitHub"}><Code2 className="w-3 h-3 text-[#7657FF]" /><span>{label}</span><ExternalLink className="w-3 h-3" /></a>) : (<button key={sIdx} type="button" className={cls} title="Copy citation" onClick={async () => { try { await navigator.clipboard.writeText(label); setCopiedCitation(label); setTimeout(() => setCopiedCitation(null), 1500); } catch { /* clipboard unavailable */ } }}><Code2 className="w-3 h-3 text-[#7657FF]" /><span>{copiedCitation === label ? "Copied!" : label}</span></button>); })}
                           </div>
                         </div>
                       )}
