@@ -43,7 +43,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"^https://([a-zA-Z0-9_-]+\.)?vercel\.app$",
+    # No wildcard origin regex: credentialed CORS only for explicit settings.CORS_ORIGINS
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
