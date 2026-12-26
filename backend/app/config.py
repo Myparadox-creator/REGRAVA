@@ -87,10 +87,18 @@ class Settings(BaseModel):
         for origin in os.getenv("CORS_ORIGINS", "").split(",")
         if origin.strip()
     ] + [
-        origin.rstrip("/")
+        origin.strip().rstrip("/")
         for origin in [
             os.getenv("GITHUB_FRONTEND_URL", ""),
-            *[f"https://{host}" for host in [os.getenv("VERCEL_URL", ""), os.getenv("VERCEL_BRANCH_URL", ""), os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "")] if host],
+            *[
+                f"https://{host.strip()}"
+                for host in [
+                    os.getenv("VERCEL_URL", ""),
+                    os.getenv("VERCEL_BRANCH_URL", ""),
+                    os.getenv("VERCEL_PROJECT_PRODUCTION_URL", ""),
+                ]
+                if host.strip()
+            ],
         ]
         if origin.strip()
     ]
