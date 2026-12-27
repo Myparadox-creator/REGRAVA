@@ -27,7 +27,8 @@ jobs:
             const exempt = new Set(["pinned", "security", "maintainer-only"]);
             const activityEvents = new Set([
               "assigned", "commented", "cross-referenced", "labeled",
-              "milestoned", "renamed", "reopened", "unlabeled",
+              "milestoned", "renamed", "reopened", "unassigned",
+              "unlabeled", "unmilestoned",
             ]);
             const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner: context.repo.owner, repo: context.repo.repo,
@@ -79,17 +80,25 @@ jobs:
                 );
                 if (hasOpenLinkedPr) continue;
                 const mentions = issue.assignees.map((a) => "@" + a.login).join(" ");
-                // Label first: if the comment call then fails, the stale
-                // label still prevents a duplicate reminder next run.
                 await github.rest.issues.addLabels({
                   owner: context.repo.owner, repo: context.repo.repo,
                   issue_number: issue.number, labels: ["stale"],
                 });
-                await github.rest.issues.createComment({
-                  owner: context.repo.owner, repo: context.repo.repo,
-                  issue_number: issue.number,
-                  body: "Friendly ECWoC reminder: " + mentions + ", this assigned issue has had no activity for " + staleDays + " days. Please share a progress update, open a draft PR, or let a maintainer know if you need help or want to release the assignment.",
-                });
+                try {
+                  await github.rest.issues.createComment({
+                    owner: context.repo.owner, repo: context.repo.repo,
+                    issue_number: issue.number,
+                    body: "Friendly ECWoC reminder: " + mentions + ", this assigned issue has had no activity for " + staleDays + " days. Please share a progress update, open a draft PR, or let a maintainer know if you need help or want to release the assignment.",
+                  });
+                } catch (commentError) {
+                  // Roll back the guard label so the next run retries
+                  // instead of silently suppressing the reminder forever.
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner, repo: context.repo.repo,
+                    issue_number: issue.number, name: "stale",
+                  }).catch(() => {});
+                  throw commentError;
+                }
               } catch (error) {
                 core.warning(`Skipping issue #${issue.number}: ${error.message}`);
               }
