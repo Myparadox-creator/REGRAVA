@@ -6,9 +6,16 @@ on:
     # it crosses the inactivity threshold instead of up to a week later.
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Log stale candidates only; do not add labels or post comments'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   issues: write
+  pull-requests: read
 
 concurrency:
   group: ecwoc-stale-assignments
@@ -20,25 +27,32 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/github-script@v7
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
         with:
           script: |
-            const staleDays = 14;
+            const dryRun = process.env.DRY_RUN === "true";
+            const staleDays = 7;
             const cutoff = Date.now() - staleDays * 24 * 60 * 60 * 1000;
-            const exempt = new Set(["pinned", "security", "maintainer-only"]);
+            const marker = "<!-- ecwoc-stale-reminder -->";
+            const exempt = new Set([
+              "pinned", "security", "maintainer-only", "keep-assigned",
+            ]);
             const activityEvents = new Set([
-              "assigned", "commented", "cross-referenced", "labeled",
-              "milestoned", "renamed", "reopened", "unassigned",
-              "unlabeled", "unmilestoned",
+              "assigned", "commented", "cross-referenced", "demilestoned",
+              "labeled", "milestoned", "renamed", "reopened", "unassigned",
+              "unlabeled",
             ]);
             const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner: context.repo.owner, repo: context.repo.repo,
-              state: "open", labels: "ECWoC27", per_page: 100,
+              state: "open", labels: "ECWoc27", per_page: 100,
             });
             for (const issue of issues) {
               try {
                 if (issue.pull_request) continue;
                 if (!issue.assignees || issue.assignees.length === 0) continue;
-                const labels = issue.labels.map((l) => typeof l === "string" ? l : l.name);
+                const labels = issue.labels.map((l) =>
+                  (typeof l === "string" ? l : l.name).toLowerCase());
                 if (labels.some((l) => exempt.has(l))) continue;
                 const timeline = await github.paginate(
                   github.rest.issues.listEventsForTimeline,
@@ -54,22 +68,20 @@ jobs:
                 for (const event of timeline) {
                   if (!activityEvents.has(event.event)) continue;
                   if (event.actor?.type === "Bot") continue;
-                  if (event.event === "labeled" && event.label?.name === "stale") continue;
+                  if (event.event === "labeled" &&
+                      event.label?.name?.toLowerCase() === "stale") continue;
                   const at = new Date(event.created_at).getTime();
                   if (at > lastActivity) lastActivity = at;
                 }
-                if (lastActivity > cutoff) {
-                  if (labels.includes("stale")) {
+                if (lastActivity >= cutoff) {
+                  if (labels.includes("stale") && !dryRun) {
                     await github.rest.issues.removeLabel({
                       owner: context.repo.owner, repo: context.repo.repo,
                       issue_number: issue.number, name: "stale",
-                    });
+                    }).catch(() => {});
                   }
                   continue;
                 }
-                // The stale label is the once-per-stale-period guard: it is
-                // only removed after genuine (non-bot) activity above.
-                if (labels.includes("stale")) continue;
                 // An open linked PR means work is already in progress, so
                 // do not label or remind. Checked only at this point so
                 // the stale-clearing path above still runs for such issues.
@@ -79,7 +91,30 @@ jobs:
                   event.source.issue.state === "open"
                 );
                 if (hasOpenLinkedPr) continue;
+                // Deduplicate via the HTML marker: if a reminder was
+                // already posted after the last genuine activity, this
+                // stale period has been reminded once.
+                const comments = await github.paginate(
+                  github.rest.issues.listComments,
+                  {
+                    owner: context.repo.owner, repo: context.repo.repo,
+                    issue_number: issue.number, per_page: 100,
+                  }
+                );
+                const alreadyReminded = comments.some((comment) =>
+                  comment.body?.includes(marker) &&
+                  new Date(comment.created_at).getTime() > lastActivity
+                );
+                if (alreadyReminded || labels.includes("stale")) continue;
                 const mentions = issue.assignees.map((a) => "@" + a.login).join(" ");
+                if (dryRun) {
+                  core.info(
+                    `[dry-run] Issue #${issue.number} (${mentions}) has had ` +
+                    `no activity for over ${staleDays} days; would add the ` +
+                    `"stale" label and post a reminder.`
+                  );
+                  continue;
+                }
                 await github.rest.issues.addLabels({
                   owner: context.repo.owner, repo: context.repo.repo,
                   issue_number: issue.number, labels: ["stale"],
@@ -88,7 +123,11 @@ jobs:
                   await github.rest.issues.createComment({
                     owner: context.repo.owner, repo: context.repo.repo,
                     issue_number: issue.number,
-                    body: "Friendly ECWoC reminder: " + mentions + ", this assigned issue has had no activity for " + staleDays + " days. Please share a progress update, open a draft PR, or let a maintainer know if you need help or want to release the assignment.",
+                    body: marker + "\nFriendly ECWoC reminder: " + mentions +
+                      ", this assigned issue has had no activity for over " +
+                      staleDays + " days. Please share a progress update, " +
+                      "open a draft PR, or let a maintainer know if you need " +
+                      "help or want to release the assignment.",
                   });
                 } catch (commentError) {
                   // Roll back the guard label so the next run retries
