@@ -342,7 +342,7 @@ class GitHubService:
 
         # 2. Try User OAuth access token or global GITHUB_TOKEN
         try:
-            items, res = await self._get_paginated_with_fallback(account, "https://api.github.com/user/repos", params={"per_page": 100, "sort": "updated"}, is_demo_user=is_demo_user)
+            items, res = await self._get_paginated_with_fallback(account, "https://api.github.com/user/repos", params={"per_page": 100, "sort": "updated"})
             if res is not None and res.status_code == 200:
                 repos_data = items
                 matched_repos = []
@@ -363,8 +363,8 @@ class GitHubService:
                         })
                 if matched_repos:
                     return matched_repos
-            except Exception:
-                pass
+        except Exception:
+            pass
 
         # 3. Fallback to authorized_repos list if present (e.g. token expired, rate limit, or serverless cold restart)
         if authorized_names and not is_demo_user:
@@ -417,7 +417,7 @@ class GitHubService:
                     )
                     if res.status_code == 200:
                         issue_list = []
-                        for item in res.json():
+                        for item in items:
                             # Exclude pull requests which GitHub includes in issues endpoint
                             if "pull_request" in item:
                                 continue
