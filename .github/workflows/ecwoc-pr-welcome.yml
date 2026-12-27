@@ -2,7 +2,7 @@ name: REGRAVA & ECWoC '27 PR Welcome Bot
 
 on:
   pull_request_target:
-    types: [opened]
+    types: [opened, edited]
 
 permissions:
   pull-requests: write
@@ -10,7 +10,7 @@ permissions:
 jobs:
   welcome-new-pr:
     name: Welcome New Pull Request Author
-    if: github.event.sender.type != 'Bot'
+    if: github.event.action == 'opened' && github.event.sender.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
       - name: Post New PR Welcome Comment
@@ -69,3 +69,127 @@ jobs:
               issue_number: pr.number,
               body,
             });
+
+  pr-metadata-check:
+    name: ECWoC PR Metadata Check
+    if: github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    # Fork-safe: metadata only. Never check out or execute PR head code here.
+    permissions:
+      pull-requests: write
+      issues: read
+    steps:
+      - name: Check Linked Issue, Labels and Restricted Files
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const author = (pr.user && pr.user.login) || context.actor;
+            const authorType = (pr.user && pr.user.type) || '';
+
+            if (!author || author.toLowerCase() === owner.toLowerCase() || authorType.toLowerCase() === 'bot') {
+              core.info(`Skipping PR metadata check for ${author || 'unknown'}.`);
+              return;
+            }
+
+            const warnings = [];
+            const prBody = pr.body || '';
+            const linkedNumbers = [...new Set(
+              [...prBody.matchAll(/\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s*:?\s+#(\d+)/gi)]
+                .map((match) => Number(match[1]))
+            )];
+
+            if (linkedNumbers.length === 0) {
+              warnings.push('No linked issue found. Add `Closes #<issue-number>` to the PR description so the PR is tied to its assigned ECWoC issue.');
+            }
+
+            for (const issueNumber of linkedNumbers) {
+              let linkedIssue;
+              try {
+                const { data } = await github.rest.issues.get({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                });
+                linkedIssue = data;
+              } catch (error) {
+                warnings.push(`Linked issue #${issueNumber} could not be read (${error.status || 'error'}). Please check the issue number.`);
+                continue;
+              }
+
+              const assignees = (linkedIssue.assignees || []).map((assignee) => assignee.login.toLowerCase());
+              if (!assignees.includes(author.toLowerCase())) {
+                warnings.push(`Issue #${issueNumber} is not assigned to @${author}. ECWoC PRs should only be opened for an issue officially assigned to you; please wait for assignment or ask @${owner} to confirm.`);
+              }
+
+              const ecwocLabel = (linkedIssue.labels || [])
+                .map((label) => (typeof label === 'string' ? label : label.name))
+                .find((name) => name && name.toLowerCase() === 'ecwoc27');
+              if (ecwocLabel) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  labels: [ecwocLabel],
+                });
+              }
+            }
+
+            const changedFiles = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            const restrictedFiles = changedFiles
+              .map((file) => file.filename)
+              .filter((filename) => {
+                const basename = filename.split('/').pop().toLowerCase();
+                const isEnvFile = basename === '.env' || (basename.startsWith('.env.') && !['.env.example', '.env.sample', '.env.template'].includes(basename));
+                return isEnvFile || basename.endsWith('.db');
+              });
+            if (restrictedFiles.length > 0) {
+              warnings.push(`Restricted file(s) changed: ${restrictedFiles.map((filename) => `\`${filename}\``).join(', ')}. Please remove \`.env\` / \`*.db\` files from the PR; secrets and local databases must not be committed.`);
+            }
+
+            if (warnings.length === 0) {
+              core.info(`PR #${pr.number} metadata check passed.`);
+              return;
+            }
+
+            const marker = '<!-- ecwoc-pr-metadata-check -->';
+            const body = [
+              marker,
+              `Hi @${author} 👋 A quick **ECWoC '27 PR checklist** reminder for PR #${pr.number}:`,
+              ``,
+              ...warnings.map((warning) => `- ⚠️ ${warning}`),
+              ``,
+              `Once this is fixed, edit the PR description and this check will run again. Thank you!`,
+            ].join('\n');
+
+            const existingComments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            const existing = existingComments.find((comment) => (comment.body || '').includes(marker));
+            if (existing) {
+              if (existing.body !== body) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existing.id,
+                  body,
+                });
+              }
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pr.number,
+                body,
+              });
+            }
