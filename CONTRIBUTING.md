@@ -175,7 +175,7 @@ REGRAVA/
 │   │   ├── db/session_db.py         # SQLite persistence layer & stateless HMAC fallbacks
 │   │   ├── models/                  # Pydantic v2 domain models & schemas
 │   │   └── services/                # Business logic (PR reviewer, REVA AI assistant, Issue Sentinel)
-│   └── tests/                       # 86 automated pytest unit & integration tests across 15 modules
+│   └── tests/                       # 178 automated pytest unit & integration tests across 16 modules
 ├── frontend/
 │   └── src/
 │       ├── components/              # Reusable UI components (Header, Sidebar, Modals)
@@ -240,7 +240,7 @@ Common types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `style`.
 Before opening a Pull Request, **all existing tests and builds must pass**, and any new feature or bug fix should include corresponding tests.
 
 ### 1. Backend Test Suite (Pytest)
-Run all **86 backend unit & integration tests** from the repository root (with `.venv` activated):
+Run all **178 backend unit & integration tests** from the repository root (with `.venv` activated):
 ```bash
 python -m pytest backend/tests -v
 ```
