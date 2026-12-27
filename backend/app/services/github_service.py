@@ -277,7 +277,7 @@ class GitHubService:
         self.client_id = settings.GITHUB_CLIENT_ID
         self.client_secret = settings.GITHUB_CLIENT_SECRET
 
-    def _candidate_tokens(self, account, owner=None, repo=None):
+    def _candidate_tokens(self, account, owner=None, repo=None, is_demo_user=False):
         tokens = []
         def add(token):
             if usable_token(token) and token not in tokens:
@@ -289,11 +289,11 @@ class GitHubService:
                 add(db.get_token_for_repo(f"{owner}/{repo}"))
             except Exception:
                 pass
-        add(getattr(settings, "GITHUB_TOKEN", None))
+        add(None if is_demo_user else getattr(settings, "GITHUB_TOKEN", None))
         return tokens
 
-    async def _get_paginated_with_fallback(self, account, url, params=None, owner=None, repo=None, item_key=None):
-        tokens = self._candidate_tokens(account, owner=owner, repo=repo)
+    async def _get_paginated_with_fallback(self, account, url, params=None, owner=None, repo=None, item_key=None, is_demo_user=False):
+        tokens = self._candidate_tokens(account, owner=owner, repo=repo, is_demo_user=is_demo_user)
         if not tokens:
             return [], None
         items, response = [], None
@@ -342,7 +342,7 @@ class GitHubService:
 
         # 2. Try User OAuth access token or global GITHUB_TOKEN
         try:
-            items, res = await self._get_paginated_with_fallback(account, "https://api.github.com/user/repos", params={"per_page": 100, "sort": "updated"})
+            items, res = await self._get_paginated_with_fallback(account, "https://api.github.com/user/repos", params={"per_page": 100, "sort": "updated"}, is_demo_user=is_demo_user)
             if res is not None and res.status_code == 200:
                 repos_data = items
                 matched_repos = []
