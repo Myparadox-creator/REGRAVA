@@ -92,7 +92,7 @@ jobs:
             }
 
             // Match intentional assignment request phrases cleanly
-            const assignIntentRegex = /\b(assign(?:\s+(?:this|it))?(?:\s+to)?\s+me|can\s+i\s+(?:work\s+on|take|pick\s+up|claim|handle)|may\s+i\s+(?:work\s+on|take|claim)|i(?:'|’)?d\s+like\s+to\s+(?:work\s+on|take|claim)|want\s+to\s+(?:work\s+on|take|claim)|let\s+me\s+(?:work\s+on|take)|\/assign(?:-me)?)\b/i;
+            const assignIntentRegex = /(?:\b(assign(?:\s+(?:this\s+issue|this|it|issue\s+#?\d+|#\d+))?(?:\s+to)?\s+me|can\s+i\s+(?:work\s+on|take|pick\s+up|claim|handle)|may\s+i\s+(?:work\s+on|take|claim)|i(?:'|’)?d\s+like\s+to\s+(?:work\s+on|take|claim|pick\s+this\s+up)|(?:i\s+)?would\s+like\s+to\s+(?:work\s+on|take|claim|pick\s+this\s+up)|want\s+to\s+(?:work\s+on|take|claim)|let\s+me\s+(?:work\s+on|take|pick\s+this\s+up)|interested\s+in\s+(?:working\s+on|taking|claiming|handling)(?:\s+(?:this(?:\s+issue)?|it|#\d+))?|pick\s+this\s+up)\b|\/assign(?:-me)?\b)/i;
 
             if (!assignIntentRegex.test(commentText)) {
               core.info('Comment does not look like an assignment request. Skipping.');
@@ -135,7 +135,7 @@ jobs:
                 `**Quick Checklist while you wait for assignment:**`,
                 `1. Wait until this issue is officially **assigned to you** before opening a PR (unsolicited PRs are not accepted).`,
                 `2. Set up your fork and branch using our [CONTRIBUTING.md](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md) (\`feat/${issue.number}-...\`, \`fix/${issue.number}-...\`, etc.).`,
-                `3. Run \`pytest\` and \`npm test && npm run build\` locally before pushing, and include \`Closes #${issue.number}\` in your PR description.`,
+                `3. Run \`pytest\` and \`npm test -- --run && npm run build\` locally before pushing, and include \`Closes #${issue.number}\` in your PR description.`,
               ].join('\n');
             }
 
