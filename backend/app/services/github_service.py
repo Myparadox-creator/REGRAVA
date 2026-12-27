@@ -341,37 +341,28 @@ class GitHubService:
                     pass
 
         # 2. Try User OAuth access token or global GITHUB_TOKEN
-        access_token = (account.get("access_token") if account else None) or (None if is_demo_user else settings.GITHUB_TOKEN)
-        if access_token:
-            try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    res = await client.get(
-                        "https://api.github.com/user/repos?per_page=100&sort=updated",
-                        headers={
-                            "Authorization": f"Bearer {access_token}",
-                            "Accept": "application/vnd.github.v3+json",
-                        },
-                    )
-                    if res.status_code == 200:
-                        repos_data = items
-                        matched_repos = []
-                        auth_set = set(authorized_names)
-                        for r in repos_data:
-                            full_name = r.get("full_name", "")
-                            if not auth_set or full_name in auth_set or bool(account):
-                                matched_repos.append({
-                                    "id": str(r["id"]),
-                                    "name": r["name"],
-                                    "full_name": full_name,
-                                    "owner": (r.get("owner") or {}).get("login", ""),
-                                    "description": r.get("description") or "No description provided",
-                                    "is_private": bool(r.get("private", False)),
-                                    "default_branch": r.get("default_branch", "main"),
-                                    "open_pull_requests_count": r.get("open_issues_count", 0),
-                                    "updated_at": r.get("updated_at", ""),
-                                })
-                        if matched_repos:
-                            return matched_repos
+        try:
+            items, res = await self._get_paginated_with_fallback(account, "https://api.github.com/user/repos", params={"per_page": 100, "sort": "updated"}, is_demo_user=is_demo_user)
+            if res is not None and res.status_code == 200:
+                repos_data = items
+                matched_repos = []
+                auth_set = set(authorized_names)
+                for r in repos_data:
+                    full_name = r.get("full_name", "")
+                    if not auth_set or full_name in auth_set or bool(account):
+                        matched_repos.append({
+                            "id": str(r["id"]),
+                            "name": r["name"],
+                            "full_name": full_name,
+                            "owner": (r.get("owner") or {}).get("login", ""),
+                            "description": r.get("description") or "No description provided",
+                            "is_private": bool(r.get("private", False)),
+                            "default_branch": r.get("default_branch", "main"),
+                            "open_pull_requests_count": r.get("open_issues_count", 0),
+                            "updated_at": r.get("updated_at", ""),
+                        })
+                if matched_repos:
+                    return matched_repos
             except Exception:
                 pass
 
@@ -513,7 +504,7 @@ class GitHubService:
                     )
                     if res.status_code == 200:
                         pr_list = []
-                        for p in res.json():
+                        for p in items:
                             pr_list.append({
                                 "number": p["number"],
                                 "title": p["title"],
