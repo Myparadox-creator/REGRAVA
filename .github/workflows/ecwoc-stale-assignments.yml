@@ -46,13 +46,6 @@ jobs:
                     issue_number: issue.number, per_page: 100,
                   }
                 );
-                // An open linked PR means work is already in progress.
-                const hasOpenLinkedPr = timeline.some((event) =>
-                  event.event === "cross-referenced" &&
-                  event.source?.issue?.pull_request &&
-                  event.source.issue.state === "open"
-                );
-                if (hasOpenLinkedPr) continue;
                 // Ignore bot activity (including this workflow's own label
                 // and reminder) so a reminder cannot clear its own stale
                 // state or reset the inactivity clock.
@@ -76,7 +69,18 @@ jobs:
                 // The stale label is the once-per-stale-period guard: it is
                 // only removed after genuine (non-bot) activity above.
                 if (labels.includes("stale")) continue;
+                // An open linked PR means work is already in progress, so
+                // do not label or remind. Checked only at this point so
+                // the stale-clearing path above still runs for such issues.
+                const hasOpenLinkedPr = timeline.some((event) =>
+                  event.event === "cross-referenced" &&
+                  event.source?.issue?.pull_request &&
+                  event.source.issue.state === "open"
+                );
+                if (hasOpenLinkedPr) continue;
                 const mentions = issue.assignees.map((a) => "@" + a.login).join(" ");
+                // Label first: if the comment call then fails, the stale
+                // label still prevents a duplicate reminder next run.
                 await github.rest.issues.addLabels({
                   owner: context.repo.owner, repo: context.repo.repo,
                   issue_number: issue.number, labels: ["stale"],
