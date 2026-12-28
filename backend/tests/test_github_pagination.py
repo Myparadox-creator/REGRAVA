@@ -40,8 +40,12 @@ def test_fetch_paginated_items_follows_next_and_caps_pages():
     assert items == [1, 2, 3]
     assert client.calls[0][1] == {"per_page": 1}
     assert client.calls[1][1] is None
-    capped, _ = asyncio.run(fetch_paginated_items(Client(pages), "u1", max_pages=2))
-    assert capped == [1, 2]
+    capped_pages = {
+        f"u{i}": Resp([i], f"<u{i + 1}>; rel=\"next\"" if i < 10 else None)
+        for i in range(11)
+    }
+    capped, _ = asyncio.run(fetch_paginated_items(Client(capped_pages), "u0"))
+    assert capped == list(range(10))
 
 
 def test_fetch_paginated_items_item_key_and_error():

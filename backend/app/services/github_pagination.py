@@ -27,7 +27,7 @@ async def fetch_paginated_items(client, url, headers=None, params=None, max_page
     next_url = url
     first = True
     last_response = None
-    for _ in range(max(1, int(max_pages or 1))):
+    for _ in range(min(MAX_PAGES, max(1, int(max_pages or 1)))):
         if not next_url:
             break
         kwargs = {}
