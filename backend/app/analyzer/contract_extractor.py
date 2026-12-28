@@ -4,8 +4,10 @@ Scans Python source files, extracts endpoints and Pydantic models, and cross-ref
 """
 
 import ast
-from typing import Dict, Iterator, List, Optional
+import re
+from typing import Collection, Dict, Iterator, List, Optional
 from app.analyzer.python_parser import PythonParser
+from app.analyzer.router_mounts import MountResolver, Router
 from app.models.contract import ContractSnapshot, ModelContract, RouteContract
 
 
@@ -59,10 +61,16 @@ class ContractExtractor:
     def extract_from_files(
         self,
         files_dict: Dict[str, str],
-        revision: Optional[str] = None
+        revision: Optional[str] = None,
+        other_side: Optional[Collection[str]] = None,
     ) -> ContractSnapshot:
         """
         Process a dictionary of {file_path: file_content} and return a consolidated ContractSnapshot.
+
+        All include_router calls in the files count. Whoever compares two sides of a pull request
+        passes the file names of the other side as `other_side`. If a route file is on both sides,
+        a mount in a file that is only on this side is then left out for it. Otherwise its routes
+        would look removed.
         """
         self.routes = []
         self.models = {}
@@ -70,6 +78,7 @@ class ContractExtractor:
 
         # Two files can have different models with one name, so a route looks in its own file first
         models_by_file: Dict[str, Dict[str, ModelContract]] = {}
+        parsers: Dict[str, PythonParser] = {}
 
         # First pass: parse all files and collect models and routes
         for path, content in files_dict.items():
@@ -83,10 +92,12 @@ class ContractExtractor:
             parser = PythonParser(file_path=norm_path, source_code=content)
             routes, models, warnings = parser.parse()
 
+            parsers[norm_path] = parser
             models_by_file[norm_path] = models
             self.models.update(models)
-            self.routes.extend(routes)
             self.warnings.extend(warnings)
+
+        self.routes = self._mount_routes(parsers, other_side)
 
         # Second pass: Link routes to their declared response models. The declared model
         # wins over fields that the parser guessed from a returned dictionary.
@@ -106,3 +117,32 @@ class ContractExtractor:
             revision=revision,
             warnings=self.warnings,
         )
+
+    def _mount_routes(
+        self,
+        parsers: Dict[str, PythonParser],
+        other_side: Optional[Collection[str]],
+    ) -> List[RouteContract]:
+        """Return the routes of all files with the prefixes of the include_router calls.
+
+        A router that is mounted twice gives each of its routes twice.
+        """
+        names = {path: parser.names for path, parser in parsers.items()}
+        mounts = {path: parser.mounts for path, parser in parsers.items()}
+        shared = {path.replace("\\", "/") for path in other_side or ()}
+        all_mounts = MountResolver(names, mounts)
+        shared_mounts = MountResolver(names, {path: mounts[path] for path in mounts if path in shared})
+
+        mounted: List[RouteContract] = []
+        prefixes: Dict[Router, List[str]] = {}
+        for file_path, parser in parsers.items():
+            resolver = shared_mounts if file_path in shared else all_mounts
+            for route, router in zip(parser.routes, parser.route_routers):
+                if router and router not in prefixes:
+                    prefixes[router] = resolver.prefixes(router, f"'{route.path}' in {file_path}")
+                paths = [prefix + route.path for prefix in prefixes[router]] if router else [route.path]
+                for path in dict.fromkeys(re.sub("/{2,}", "/", path) for path in paths):
+                    if path:
+                        mounted.append(route.model_copy(update={"path": path}))
+        self.warnings.extend(all_mounts.warnings + shared_mounts.warnings)
+        return mounted
