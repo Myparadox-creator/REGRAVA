@@ -44,6 +44,7 @@ REGRAVA v2 (the application formerly documented solely as RepoSentinel) addition
 | Pattern | Supported | Description |
 | :--- | :--- | :--- |
 | **APIRouter Prefixes** | ✅ Supported | `APIRouter(prefix=...)` combined with route decorators |
+| **Mounted Routers** | ✅ Supported | Top-level `include_router(router, prefix=...)` across files, nested, or in a `for` loop over a plain list. Calls inside functions and prefixes that are not plain strings are not followed. For a pull request, only changed files are read, and a mount in a new or deleted file is left out for route files that exist on both sides |
 | **Complex `response_model`** | ✅ Supported | `List[...]`, `Optional[...]`, `Annotated[...]`, and `\|` union response models |
 | **JavaScript / JSX Files** | ✅ Supported | TypeScript analysis also covers `.js` and `.jsx` files |
 | **7-Layer SecurityAnalyzer** | ✅ Supported | Layered static security checks, including unsafe deserialization (`pickle`, `marshal`, unsafe `yaml.load`) |
