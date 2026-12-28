@@ -9,6 +9,7 @@ import httpx
 from app.config import settings
 from app.db.session_db import db
 from app.services.github_app_service import github_app_auth
+from app.services.github_pagination import fetch_paginated_items, usable_token
 
 
 DEMO_REPOSITORIES = [
@@ -276,6 +277,36 @@ class GitHubService:
         self.client_id = settings.GITHUB_CLIENT_ID
         self.client_secret = settings.GITHUB_CLIENT_SECRET
 
+    def _candidate_tokens(self, account, owner=None, repo=None, is_demo_user=False):
+        tokens = []
+        def add(token):
+            if usable_token(token) and token not in tokens:
+                tokens.append(token)
+        if account and not account.get("is_demo"):
+            add(account.get("access_token"))
+        if owner and repo:
+            try:
+                add(db.get_token_for_repo(f"{owner}/{repo}"))
+            except Exception:
+                pass
+        add(None if is_demo_user else getattr(settings, "GITHUB_TOKEN", None))
+        return tokens
+
+    async def _get_paginated_with_fallback(self, account, url, params=None, owner=None, repo=None, item_key=None, is_demo_user=False):
+        tokens = self._candidate_tokens(account, owner=owner, repo=repo, is_demo_user=is_demo_user)
+        if not tokens:
+            return [], None
+        items, response = [], None
+        async with httpx.AsyncClient(timeout=15) as client:
+            for token in tokens:
+                headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+                items, response = await fetch_paginated_items(client, url, headers=headers, params=params, item_key=item_key)
+                if response is not None and response.status_code == 200:
+                    return items, response
+                if response is None or response.status_code not in (401, 403):
+                    break
+        return items, response
+
     async def list_authorized_repositories(self, user_id: str) -> List[Dict[str, Any]]:
         """
         List repositories that the user has explicitly authorized REGRAVA to access.
@@ -310,39 +341,30 @@ class GitHubService:
                     pass
 
         # 2. Try User OAuth access token or global GITHUB_TOKEN
-        access_token = (account.get("access_token") if account else None) or (None if is_demo_user else settings.GITHUB_TOKEN)
-        if access_token:
-            try:
-                async with httpx.AsyncClient(timeout=10.0) as client:
-                    res = await client.get(
-                        "https://api.github.com/user/repos?per_page=100&sort=updated",
-                        headers={
-                            "Authorization": f"Bearer {access_token}",
-                            "Accept": "application/vnd.github.v3+json",
-                        },
-                    )
-                    if res.status_code == 200:
-                        repos_data = res.json()
-                        matched_repos = []
-                        auth_set = set(authorized_names)
-                        for r in repos_data:
-                            full_name = r.get("full_name", "")
-                            if not auth_set or full_name in auth_set or bool(account):
-                                matched_repos.append({
-                                    "id": str(r["id"]),
-                                    "name": r["name"],
-                                    "full_name": full_name,
-                                    "owner": (r.get("owner") or {}).get("login", ""),
-                                    "description": r.get("description") or "No description provided",
-                                    "is_private": bool(r.get("private", False)),
-                                    "default_branch": r.get("default_branch", "main"),
-                                    "open_pull_requests_count": r.get("open_issues_count", 0),
-                                    "updated_at": r.get("updated_at", ""),
-                                })
-                        if matched_repos:
-                            return matched_repos
-            except Exception:
-                pass
+        try:
+            items, res = await self._get_paginated_with_fallback(account, "https://api.github.com/user/repos", params={"per_page": 100, "sort": "updated"}, is_demo_user=is_demo_user)
+            if res is not None and res.status_code == 200:
+                repos_data = items
+                matched_repos = []
+                auth_set = set(authorized_names)
+                for r in repos_data:
+                    full_name = r.get("full_name", "")
+                    if not auth_set or full_name in auth_set or bool(account):
+                        matched_repos.append({
+                            "id": str(r["id"]),
+                            "name": r["name"],
+                            "full_name": full_name,
+                            "owner": (r.get("owner") or {}).get("login", ""),
+                            "description": r.get("description") or "No description provided",
+                            "is_private": bool(r.get("private", False)),
+                            "default_branch": r.get("default_branch", "main"),
+                            "open_pull_requests_count": r.get("open_issues_count", 0),
+                            "updated_at": r.get("updated_at", ""),
+                        })
+                if matched_repos:
+                    return matched_repos
+        except Exception:
+            pass
 
         # 3. Fallback to authorized_repos list if present (e.g. token expired, rate limit, or serverless cold restart)
         if authorized_names and not is_demo_user:
@@ -386,7 +408,7 @@ class GitHubService:
         if access_token:
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
-                    res = await client.get(
+                    items, res = await fetch_paginated_items(client, 
                         f"https://api.github.com/repos/{repo_full_name}/issues?state={state}&per_page=50",
                         headers={
                             "Authorization": f"Bearer {access_token}",
@@ -395,7 +417,7 @@ class GitHubService:
                     )
                     if res.status_code == 200:
                         issue_list = []
-                        for item in res.json():
+                        for item in items:
                             # Exclude pull requests which GitHub includes in issues endpoint
                             if "pull_request" in item:
                                 continue
@@ -473,7 +495,7 @@ class GitHubService:
         if access_token:
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
-                    res = await client.get(
+                    items, res = await fetch_paginated_items(client, 
                         f"https://api.github.com/repos/{repo_full_name}/pulls?state=open&per_page=30",
                         headers={
                             "Authorization": f"Bearer {access_token}",
@@ -482,7 +504,7 @@ class GitHubService:
                     )
                     if res.status_code == 200:
                         pr_list = []
-                        for p in res.json():
+                        for p in items:
                             pr_list.append({
                                 "number": p["number"],
                                 "title": p["title"],
@@ -522,7 +544,7 @@ class GitHubService:
         access_token = (account.get("access_token") if account else None) or settings.GITHUB_TOKEN
         if access_token:
             async with httpx.AsyncClient(timeout=15.0) as client:
-                pr_res = await client.get(
+                pr_res = await client.get( 
                     f"https://api.github.com/repos/{repo_full_name}/pulls/{pr_number}",
                     headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github.v3+json"},
                 )
@@ -532,18 +554,18 @@ class GitHubService:
                 pr_data = pr_res.json()
                 base_sha = pr_data.get("base", {}).get("sha", "")
                 head_sha = pr_data.get("head", {}).get("sha", "")
-                files_res = await client.get(
-                    f"https://api.github.com/repos/{repo_full_name}/pulls/{pr_number}/files",
+                items, files_res = await fetch_paginated_items(client, 
+                    f"https://api.github.com/repos/{repo_full_name}/pulls/{pr_number}/files?per_page=100",
                     headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github.v3+json"},
                 )
-                files_data = files_res.json() if files_res.status_code == 200 else []
+                files_data = items if files_res.status_code == 200 else []
 
                 parsed_files = []
                 for f in files_data:
                     head_content = ""
                     if head_sha and f.get("status") != "removed":
                         try:
-                            head_res = await client.get(
+                            head_res = await client.get( 
                                 f"https://api.github.com/repos/{repo_full_name}/contents/{f['filename']}?ref={head_sha}",
                                 headers={
                                     "Authorization": f"Bearer {access_token}",
@@ -557,7 +579,7 @@ class GitHubService:
 
                     if not head_content and f.get("raw_url"):
                         try:
-                            raw_res = await client.get(f["raw_url"])
+                            raw_res = await client.get( f["raw_url"])
                             if raw_res.status_code == 200:
                                 head_content = raw_res.text
                         except Exception:
@@ -566,7 +588,7 @@ class GitHubService:
                     base_content = ""
                     if base_sha and f.get("status") in ("modified", "removed"):
                         try:
-                            base_res = await client.get(
+                            base_res = await client.get( 
                                 f"https://api.github.com/repos/{repo_full_name}/contents/{f['filename']}?ref={base_sha}",
                                 headers={
                                     "Authorization": f"Bearer {access_token}",
