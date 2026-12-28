@@ -18,6 +18,7 @@ from app.db.session_db import db
 from app.services.github_app_service import github_app_auth
 from app.services.issue_action_service import issue_action_service
 from app.services.regrava_review_service import regrava_review_service
+from app.services.github_service import DEMO_ISSUES
 
 logger = logging.getLogger(__name__)
 
@@ -311,9 +312,18 @@ class GitHubWebhookService:
                     "reopened_by": author,
                 }
             elif re.search(r"(@regrava|/regrava)\s+(?:triage|check|review)\b", body, re.IGNORECASE):
+                installation_id = await self._resolve_issue_installation(
+                    repo_full_name, payload
+                )
+                if repo_full_name not in DEMO_ISSUES and not installation_id:
+                    return {
+                        "status": "rejected",
+                        "reason": f"No authorized GitHub App installation for '{repo_full_name}'.",
+                    }
                 triage_res = await issue_action_service.execute_triage(
                     repo_full_name=repo_full_name,
                     issue_number=int(issue_number),
+                    installation_id=installation_id,
                 )
                 return {
                     "status": "issue_triaged",
@@ -465,6 +475,15 @@ class GitHubWebhookService:
                 "reason": "Issue Sentinel is disabled for this repository.",
             }
 
+        installation_id = await self._resolve_issue_installation(
+            repo_full_name, payload
+        )
+        if repo_full_name not in DEMO_ISSUES and not installation_id:
+            return {
+                "status": "rejected",
+                "reason": f"No authorized GitHub App installation for '{repo_full_name}'.",
+            }
+
         user_id = db.get_user_id_for_repo(repo_full_name)
 
         if run_sync or background_tasks is None:
@@ -472,6 +491,7 @@ class GitHubWebhookService:
                 repo_full_name=repo_full_name,
                 issue_number=int(issue_number),
                 user_id=user_id,
+                installation_id=installation_id,
             )
             return {
                 "status": "issue_triaged",
@@ -486,6 +506,7 @@ class GitHubWebhookService:
                 repo_full_name=repo_full_name,
                 issue_number=int(issue_number),
                 user_id=user_id,
+                installation_id=installation_id,
             )
             return {
                 "status": "triage_scheduled",
@@ -493,6 +514,27 @@ class GitHubWebhookService:
                 "issue_number": issue_number,
                 "action": action,
             }
+
+    async def _resolve_issue_installation(
+        self, repo_full_name: str, payload: Dict[str, Any]
+    ) -> Optional[str]:
+        """Resolve and verify the installation authorized for a live issue webhook."""
+        if repo_full_name in DEMO_ISSUES:
+            return None
+
+        installation = payload.get("installation") or {}
+        installation_id = str(installation.get("id", "")) if installation.get("id") else None
+        if not installation_id:
+            cached = db.find_installation_for_repo(repo_full_name)
+            installation_id = (cached or {}).get("installation_id")
+        if not installation_id:
+            return None
+
+        if await github_app_auth.verify_repo_accessible_to_installation(
+            str(installation_id), repo_full_name
+        ):
+            return str(installation_id)
+        return None
 
 
 github_webhook_service = GitHubWebhookService()

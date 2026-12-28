@@ -98,6 +98,7 @@ class IssueActionService:
         user_id: Optional[str] = None,
         auto_close_override: Optional[bool] = None,
         dry_run: bool = False,
+        installation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Run complete triage workflow:
@@ -108,13 +109,23 @@ class IssueActionService:
         5. Persist audit record in database.
         """
         # 1. Fetch issue
-        issue = await github_service.get_issue(user_id or "system", repo_full_name, issue_number)
+        issue = await github_service.get_issue(
+            user_id,
+            repo_full_name,
+            issue_number,
+            installation_id=installation_id,
+        )
         title = issue.get("title", "")
         author = issue.get("author", "unknown")
         issue_url = issue.get("html_url")
 
         # 2. Run AST verification
-        triage_res = await issue_verifier_service.verify_issue(repo_full_name, issue, user_id=user_id)
+        triage_res = await issue_verifier_service.verify_issue(
+            repo_full_name,
+            issue,
+            user_id=user_id,
+            installation_id=installation_id,
+        )
         classification = triage_res["classification"]
         confidence = triage_res["confidence"]
         summary = triage_res["summary"]
@@ -157,6 +168,7 @@ class IssueActionService:
                 should_close=should_close,
                 close_reason="not_planned" if classification == "NON_EXISTENT_CONTEXT" else "completed",
                 user_id=user_id,
+                installation_id=installation_id,
             )
 
         # 5. Persist to DB
@@ -195,6 +207,7 @@ class IssueActionService:
         should_close: bool,
         close_reason: str = "completed",
         user_id: Optional[str] = None,
+        installation_id: Optional[str] = None,
     ) -> Optional[str]:
         """Post comment and execute PATCH close request."""
         # 1. Check demo repo
@@ -208,13 +221,12 @@ class IssueActionService:
 
         # 2. Real GitHub API dispatch
         token = None
-        installation_id = None
         if user_id:
             account = db.get_github_account(user_id)
             if account and account.get("access_token"):
                 token = account["access_token"]
 
-        if not token:
+        if not token and not installation_id:
             cached_inst = db.find_installation_for_repo(repo_full_name)
             if cached_inst:
                 installation_id = cached_inst["installation_id"]

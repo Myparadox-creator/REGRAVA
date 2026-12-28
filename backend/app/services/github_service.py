@@ -4,7 +4,8 @@ Supports real GitHub App API integration (fetching authorized repositories, PRs,
 along with deterministic local demo repositories for zero-credential exploration.
 """
 
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
+from urllib.parse import quote
 import httpx
 from app.config import settings
 from app.db.session_db import db
@@ -272,9 +273,203 @@ DEMO_ISSUES: Dict[str, List[Dict[str, Any]]] = {
 
 
 class GitHubService:
+    MAX_GROUNDING_FILES = 40
+    MAX_GROUNDING_FILE_BYTES = 256 * 1024
+    GROUNDING_SOURCE_EXTENSIONS = (".py", ".ts", ".tsx", ".js", ".jsx")
+    GROUNDING_IGNORED_DIRS = {
+        ".git", "build", "coverage", "dist", "node_modules", "vendor",
+    }
+
     def __init__(self):
         self.client_id = settings.GITHUB_CLIENT_ID
         self.client_secret = settings.GITHUB_CLIENT_SECRET
+
+    async def _get_repository_credentials(
+        self,
+        user_id: Optional[str],
+        repo_full_name: str,
+        installation_id: Optional[str] = None,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Resolve credentials scoped to this user or this repository installation."""
+        token = None
+        if user_id:
+            if not db.check_repo_access(user_id, repo_full_name):
+                raise PermissionError(
+                    f"Access denied: You are not authorized to access '{repo_full_name}'."
+                )
+            account = db.get_github_account(user_id)
+            token = account.get("access_token") if account else None
+            if token:
+                return token, None
+
+            account_installation_id = account.get("installation_id") if account else None
+            if account_installation_id in (None, "token-restored", "oauth-app", "pat-token"):
+                username = (account or {}).get("github_username") or ""
+                account_installation = db.find_installation_for_account(username)
+                account_installation_id = (
+                    account_installation or {}
+                ).get("installation_id")
+            installation_id = account_installation_id
+        elif not installation_id:
+            installation = db.find_installation_for_repo(repo_full_name)
+            installation_id = (installation or {}).get("installation_id")
+
+        if installation_id:
+            accessible = await github_app_auth.verify_repo_accessible_to_installation(
+                str(installation_id), repo_full_name
+            )
+            if accessible:
+                return None, str(installation_id)
+
+        raise PermissionError(
+            f"No authorized GitHub credentials are available for '{repo_full_name}'."
+        )
+
+    async def get_repository_source_files(
+        self,
+        user_id: Optional[str],
+        repo_full_name: str,
+        installation_id: Optional[str] = None,
+        referenced_paths: Optional[List[str]] = None,
+    ) -> Tuple[Dict[str, str], List[str]]:
+        """Fetch bounded source context and the complete recursive repository file paths."""
+        token, authorized_installation_id = await self._get_repository_credentials(
+            user_id, repo_full_name, installation_id
+        )
+        api_repo = quote(repo_full_name, safe="/")
+        base_url = f"https://api.github.com/repos/{api_repo}"
+        headers = {
+            "Authorization": f"Bearer {token}" if token else "",
+            "Accept": "application/vnd.github+json",
+        }
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            async def get(url: str, accept: str = "application/vnd.github+json") -> httpx.Response:
+                if authorized_installation_id:
+                    return await github_app_auth.request_with_installation(
+                        authorized_installation_id,
+                        "GET",
+                        url,
+                        extra_headers={"Accept": accept},
+                        client=client,
+                    )
+                request_headers = {**headers, "Accept": accept}
+                return await client.get(url, headers=request_headers)
+
+            repository_response = await get(base_url)
+            if repository_response.status_code in (401, 403, 404):
+                raise PermissionError(
+                    f"GitHub denied access to repository '{repo_full_name}'."
+                )
+            if repository_response.status_code != 200:
+                raise RuntimeError(
+                    f"GitHub repository lookup failed (HTTP {repository_response.status_code})."
+                )
+
+            default_branch = repository_response.json().get("default_branch")
+            if not isinstance(default_branch, str) or not default_branch:
+                raise RuntimeError("GitHub repository metadata did not include a default branch.")
+
+            commit_url = f"{base_url}/commits/{quote(default_branch, safe='')}"
+            commit_response = await get(commit_url)
+            if commit_response.status_code in (401, 403, 404):
+                raise PermissionError(
+                    f"GitHub denied access to the default branch of '{repo_full_name}'."
+                )
+            if commit_response.status_code != 200:
+                raise RuntimeError(
+                    f"GitHub repository commit lookup failed "
+                    f"(HTTP {commit_response.status_code})."
+                )
+
+            commit_sha = commit_response.json().get("sha")
+            if not commit_sha:
+                raise RuntimeError("GitHub default branch commit did not include a SHA.")
+
+            tree_url = (
+                f"{base_url}/git/trees/{quote(str(commit_sha), safe='')}"
+                "?recursive=1"
+            )
+            tree_response = await get(tree_url)
+            if tree_response.status_code in (401, 403, 404):
+                raise PermissionError(
+                    f"GitHub denied access to the default branch of '{repo_full_name}'."
+                )
+            if tree_response.status_code != 200:
+                raise RuntimeError(
+                    f"GitHub repository tree lookup failed (HTTP {tree_response.status_code})."
+                )
+
+            tree_data = tree_response.json()
+            if tree_data.get("truncated"):
+                raise RuntimeError(
+                    f"GitHub returned an incomplete recursive tree for '{repo_full_name}'."
+                )
+            tree_sha = tree_data.get("sha")
+            if not tree_sha:
+                raise RuntimeError("GitHub repository tree did not include a SHA.")
+
+            tree = tree_data.get("tree", [])
+            repository_paths = [
+                item["path"]
+                for item in tree
+                if item.get("type") == "blob" and isinstance(item.get("path"), str)
+            ]
+            path_items = {
+                item["path"]: item
+                for item in tree
+                if item.get("type") == "blob" and isinstance(item.get("path"), str)
+            }
+            source_paths = [
+                path for path in repository_paths
+                if path.lower().endswith(self.GROUNDING_SOURCE_EXTENSIONS)
+                and not any(
+                    part.lower() in self.GROUNDING_IGNORED_DIRS
+                    for part in path.split("/")
+                )
+                and ".min." not in path.lower()
+                and path_items[path].get("size", 0) <= self.MAX_GROUNDING_FILE_BYTES
+            ]
+
+            references = [path.lower().strip("./") for path in (referenced_paths or [])]
+
+            def path_priority(path: str) -> Tuple[int, str]:
+                normalized = path.lower()
+                for reference in references:
+                    if normalized == reference:
+                        return 0, normalized
+                    if normalized.endswith("/" + reference):
+                        return 1, normalized
+                    if normalized.rsplit("/", 1)[-1] == reference.rsplit("/", 1)[-1]:
+                        return 2, normalized
+                return 3, normalized
+
+            source_paths.sort(key=path_priority)
+            collected: Dict[str, str] = {}
+            content_ref = quote(str(commit_sha), safe="")
+            for path in source_paths[: self.MAX_GROUNDING_FILES]:
+                encoded_path = quote(path, safe="/")
+                content_url = (
+                    f"{base_url}/contents/{encoded_path}?ref={content_ref}"
+                )
+                content_response = await get(
+                    content_url, "application/vnd.github.v3.raw"
+                )
+                if content_response.status_code == 404:
+                    continue
+                if content_response.status_code in (401, 403):
+                    raise PermissionError(
+                        f"GitHub denied access to source file '{path}'."
+                    )
+                if content_response.status_code != 200:
+                    raise RuntimeError(
+                        f"GitHub source fetch failed for '{path}' "
+                        f"(HTTP {content_response.status_code})."
+                    )
+                if len(content_response.content) <= self.MAX_GROUNDING_FILE_BYTES:
+                    collected[path] = content_response.text
+
+        return collected, repository_paths
 
     async def list_authorized_repositories(self, user_id: str) -> List[Dict[str, Any]]:
         """
@@ -416,42 +611,58 @@ class GitHubService:
 
         return []
 
-    async def get_issue(self, user_id: str, repo_full_name: str, issue_number: int) -> Dict[str, Any]:
+    async def get_issue(
+        self,
+        user_id: Optional[str],
+        repo_full_name: str,
+        issue_number: int,
+        installation_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Fetch a specific issue by number."""
-        if not db.check_repo_access(user_id, repo_full_name):
-            if not any(r["full_name"] == repo_full_name for r in DEMO_REPOSITORIES):
-                raise PermissionError(f"Access denied: You are not authorized to inspect '{repo_full_name}'.")
-
         if repo_full_name in DEMO_ISSUES:
             for item in DEMO_ISSUES[repo_full_name]:
                 if item["number"] == issue_number:
                     return item
 
         # Real GitHub API
-        account = db.get_github_account(user_id)
-        access_token = (account.get("access_token") if account else None) or settings.GITHUB_TOKEN
-        if access_token:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+        token, authorized_installation_id = await self._get_repository_credentials(
+            user_id, repo_full_name, installation_id
+        )
+        url = (
+            f"https://api.github.com/repos/{quote(repo_full_name, safe='/')}"
+            f"/issues/{issue_number}"
+        )
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            if authorized_installation_id:
+                res = await github_app_auth.request_with_installation(
+                    authorized_installation_id, "GET", url, client=client
+                )
+            else:
                 res = await client.get(
-                    f"https://api.github.com/repos/{repo_full_name}/issues/{issue_number}",
+                    url,
                     headers={
-                        "Authorization": f"Bearer {access_token}",
+                        "Authorization": f"Bearer {token}",
                         "Accept": "application/vnd.github.v3+json",
                     },
                 )
-                if res.status_code == 200:
-                    item = res.json()
-                    return {
-                        "number": item["number"],
-                        "title": item["title"],
-                        "body": item.get("body") or "",
-                        "author": (item.get("user") or {}).get("login", "unknown"),
-                        "author_avatar": (item.get("user") or {}).get("avatar_url", ""),
-                        "state": item.get("state", "open"),
-                        "html_url": item.get("html_url", f"https://github.com/{repo_full_name}/issues/{issue_number}"),
-                        "created_at": item.get("created_at", ""),
-                        "labels": [{"name": l.get("name"), "color": l.get("color")} for l in item.get("labels", [])],
-                    }
+            if res.status_code in (401, 403, 404):
+                raise PermissionError(
+                    f"GitHub denied access to issue #{issue_number} in '{repo_full_name}'."
+                )
+            if res.status_code == 200:
+                item = res.json()
+                return {
+                    "number": item["number"],
+                    "title": item["title"],
+                    "body": item.get("body") or "",
+                    "author": (item.get("user") or {}).get("login", "unknown"),
+                    "author_avatar": (item.get("user") or {}).get("avatar_url", ""),
+                    "state": item.get("state", "open"),
+                    "html_url": item.get("html_url", f"https://github.com/{repo_full_name}/issues/{issue_number}"),
+                    "created_at": item.get("created_at", ""),
+                    "labels": [{"name": l.get("name"), "color": l.get("color")} for l in item.get("labels", [])],
+                }
+            raise RuntimeError(f"GitHub issue lookup failed (HTTP {res.status_code}).")
 
         raise FileNotFoundError(f"Issue #{issue_number} not found in {repo_full_name}.")
 

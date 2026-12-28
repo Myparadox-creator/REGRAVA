@@ -104,9 +104,25 @@ class IssueVerifierService:
         }
 
     async def get_repository_files_map(
-        self, user_id: Optional[str], repo_full_name: str
+        self,
+        user_id: Optional[str],
+        repo_full_name: str,
+        installation_id: Optional[str] = None,
     ) -> Dict[str, str]:
         """Collect current files and contents for a repository."""
+        files_map, _ = await self.get_repository_context(
+            user_id, repo_full_name, installation_id
+        )
+        return files_map
+
+    async def get_repository_context(
+        self,
+        user_id: Optional[str],
+        repo_full_name: str,
+        installation_id: Optional[str] = None,
+        referenced_paths: Optional[List[str]] = None,
+    ) -> Tuple[Dict[str, str], List[str]]:
+        """Return source content alongside complete repository paths for grounding."""
         files_map: Dict[str, str] = {}
 
         # 1. Check local demo fixture files
@@ -120,24 +136,26 @@ class IssueVerifierService:
                         if fn not in files_map or len(content) > len(files_map[fn]):
                             files_map[fn] = content
 
-        # Check local filesystem fixtures if available
-        if "payment" in repo_full_name.lower():
-            view_file = settings.PROJECT_ROOT / "services" / "payments" / "PaymentView.tsx"
-            if view_file.exists():
-                try:
-                    files_map["services/payments/PaymentView.tsx"] = view_file.read_text(encoding="utf-8")
-                except Exception:
-                    pass
+            # Keep the bundled payment fixture available to its demo repository.
+            if "payment" in repo_full_name.lower():
+                view_file = settings.PROJECT_ROOT / "services" / "payments" / "PaymentView.tsx"
+                if view_file.exists():
+                    try:
+                        files_map["services/payments/PaymentView.tsx"] = view_file.read_text(encoding="utf-8")
+                    except OSError:
+                        logger.warning("Unable to read bundled payment demo fixture.")
+            return files_map, list(files_map)
 
-        # 2. If real GitHub repo, fetch repo files
-        if not files_map and user_id:
-            try:
-                frontend_files = await github_service.get_repository_frontend_files(user_id, repo_full_name)
-                files_map.update(frontend_files)
-            except Exception:
-                pass
-
-        return files_map
+        # Live repositories use only the current user's authorized token or the
+        # installation supplied by a verified GitHub webhook.
+        source_files, repository_paths = await github_service.get_repository_source_files(
+            user_id,
+            repo_full_name,
+            installation_id=installation_id,
+            referenced_paths=referenced_paths,
+        )
+        files_map.update(source_files)
+        return files_map, repository_paths
 
     def _find_route_in_python_code(self, code: str, route_path: str) -> Optional[Tuple[int, int, str]]:
         """Scan Python code for FastAPI / Flask route decorators matching route_path."""
@@ -184,10 +202,14 @@ class IssueVerifierService:
         except Exception:
             pass
 
-        # Text regex fallback
-        pattern = rf"\b(def|class)\s+{re.escape(symbol)}\b"
+        # Static declaration fallback for TypeScript/JavaScript source files.
+        pattern = (
+            rf"^\s*(?:(?:export|default|declare|async)\s+)*"
+            rf"(?:(?:def|function|class|interface|type)\s+{re.escape(symbol)}\b"
+            rf"|(?:const|let|var)\s+{re.escape(symbol)}\s*=)"
+        )
         for i, line in enumerate(code.splitlines(), start=1):
-            if re.search(pattern, line):
+            if re.search(pattern, line, re.IGNORECASE):
                 snippet_lines = code.splitlines()[max(0, i - 1): min(len(code.splitlines()), i + 6)]
                 return (i, i + len(snippet_lines), "\n".join(snippet_lines))
 
@@ -198,6 +220,7 @@ class IssueVerifierService:
         repo_full_name: str,
         issue: Dict[str, Any],
         user_id: Optional[str] = None,
+        installation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Verify the validity of a GitHub issue against repository code.
@@ -208,7 +231,12 @@ class IssueVerifierService:
         author = issue.get("author", "unknown")
         claims = self.extract_claims(title, body)
 
-        files_map = await self.get_repository_files_map(user_id, repo_full_name)
+        files_map, repository_paths = await self.get_repository_context(
+            user_id,
+            repo_full_name,
+            installation_id=installation_id,
+            referenced_paths=claims["files"],
+        )
 
         # -------------------------------------------------------------
         # 1. CHECK FOR ALREADY IMPLEMENTED FEATURE / ROUTE / SYMBOL
@@ -274,7 +302,7 @@ class IssueVerifierService:
         # If the issue explicitly references file paths that do not exist anywhere in the repo
         if claims["files"]:
             missing_files = []
-            repo_file_keys = list(files_map.keys())
+            repo_file_keys = repository_paths
 
             for ref_file in claims["files"]:
                 # Ignore generic filenames like README.md or .env if repo is small demo
@@ -293,7 +321,7 @@ class IssueVerifierService:
                 evidence = [{
                     "type": "missing_file_context",
                     "referenced_files": missing_files,
-                    "existing_repository_files": list(files_map.keys())[:10],
+                    "existing_repository_files": repository_paths[:10],
                     "details": "Referenced paths do not exist in the repository git tree.",
                 }]
                 return {
