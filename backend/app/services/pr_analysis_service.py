@@ -91,8 +91,13 @@ class PRAnalysisService:
         breaking_contract_changes_cnt = 0
 
         if base_py_files and head_py_files:
-            base_snapshot = self.contract_extractor.extract_from_files(base_py_files, revision=pr_data.get("base_ref"))
-            head_snapshot = self.contract_extractor.extract_from_files(head_py_files, revision=pr_data.get("head_ref"))
+            # Each side knows the files of the other, so a new mount file does not look like removed routes
+            base_snapshot = self.contract_extractor.extract_from_files(
+                base_py_files, revision=pr_data.get("base_ref"), other_side=head_py_files
+            )
+            head_snapshot = self.contract_extractor.extract_from_files(
+                head_py_files, revision=pr_data.get("head_ref"), other_side=base_py_files
+            )
             comparison = self.contract_comparator.compare(base_snapshot, head_snapshot)
             breaking_contract_changes_cnt = len(comparison.breaking_changes)
 

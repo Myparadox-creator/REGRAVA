@@ -4,7 +4,8 @@ Extracts FastAPI routes, Pydantic models, parameters, and return types staticall
 """
 
 import ast
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Set, Tuple, Any
+from app.analyzer.router_mounts import MAX_MOUNTS_PER_FILE, ImportedName, Mount, Reference, Router, Value
 from app.models.contract import (
     FieldContract,
     HTTPMethod,
@@ -23,8 +24,13 @@ class PythonParser:
         self.routes: List[RouteContract] = []
         self.models: Dict[str, ModelContract] = {}
         self.warnings: List[str] = []
-        # Prefix of each APIRouter, by the name of the variable that holds it
-        self.router_prefixes: Dict[str, str] = {}
+        self._warned: Set[str] = set()
+        # Routers, imports and lists of routers, by the name that holds them at this line
+        self.names: Dict[str, Value] = {}
+        # The router of each entry in self.routes, or None if it is not from this file
+        self.route_routers: List[Optional[Router]] = []
+        # The include_router calls of this file
+        self.mounts: List[Mount] = []
         # Names that APIRouter has in this file, such as "Router" after an import with "as"
         self.router_classes = {"APIRouter"}
 
@@ -54,14 +60,16 @@ class PythonParser:
         # Second pass: Extract FastAPI routes. Routers are read in the same pass,
         # so a route gets the prefix its router has at that line.
         for node in tree.body:
-            if isinstance(node, ast.ImportFrom) and node.module in ("fastapi", "fastapi.routing"):
-                self.router_classes.update(
-                    alias.asname for alias in node.names if alias.name == "APIRouter" and alias.asname
-                )
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                self._record_import(node)
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 self._record_router(node)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._extract_route(node)
+            elif isinstance(node, ast.Expr):
+                self._record_mount(node)
+            elif isinstance(node, ast.For):
+                self._record_mounts_in_loop(node)
 
         return self.routes, self.models, self.warnings
 
@@ -122,32 +130,127 @@ class PythonParser:
                 raw_docstring=docstring,
             )
 
+    def _record_import(self, node: Any) -> None:
+        """Remember where imported names come from, because they can be routers."""
+        if isinstance(node, ast.ImportFrom) and node.module in ("fastapi", "fastapi.routing"):
+            self.router_classes.update(
+                alias.asname for alias in node.names if alias.name == "APIRouter" and alias.asname
+            )
+
+        folders = self.file_path.split("/")[:-1]
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = tuple(alias.name.split("."))
+                # `import app.users` only gives the name "app"
+                self.names[alias.asname or parts[0]] = ImportedName(
+                    "/".join(folders), parts if alias.asname else parts[:1]
+                )
+            return
+
+        up = max(node.level - 1, 0)
+        if up > len(folders):
+            return
+        folder = "/".join(folders[:len(folders) - up])
+        module = tuple(node.module.split(".")) if node.module else ()
+        for alias in node.names:
+            self.names[alias.asname or alias.name] = ImportedName(
+                folder, module + (alias.name,), relative=node.level > 0
+            )
+
     def _record_router(self, node: Any) -> None:
-        """Remember the prefix of `name = APIRouter(prefix="...")`."""
+        """Remember `name = APIRouter(prefix="...")`, another name for it, or a list of routers."""
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         names = [target.id for target in targets if isinstance(target, ast.Name)]
         if not names or node.value is None:
             return
 
-        prefix = ""
-        call = node.value
-        if (
-            isinstance(call, ast.Call)
-            and self._get_name_or_attr(call.func).split(".")[-1] in self.router_classes
+        value: Optional[Value] = self._reference(node.value)
+        if isinstance(node.value, (ast.List, ast.Tuple)):
+            value = self._references(node.value)
+        elif (
+            isinstance(node.value, ast.Call)
+            and self._get_name_or_attr(node.value.func).split(".")[-1] in self.router_classes
         ):
-            for kw in call.keywords:
-                if kw.arg != "prefix":
-                    continue
-                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                    prefix = kw.value.value
-                else:
-                    self.warnings.append(
-                        f"Router prefix in {self.file_path}:{node.lineno} is not a plain "
-                        f"string, so the routes of '{names[0]}' are listed without it"
-                    )
+            value = Router(self._read_prefix(node.value, "Router", names[0]))
 
         for name in names:
-            self.router_prefixes[name] = prefix
+            # Everything else, such as FastAPI(), has no prefix
+            self.names[name] = Router() if value is None else value
+
+    def _record_mount(self, node: ast.Expr) -> None:
+        """Remember `parent.include_router(router, prefix="...")`."""
+        call = node.value
+        if not self._is_mount(node):
+            return
+        target = call.args[0] if call.args else next(
+            (kw.value for kw in call.keywords if kw.arg == "router"), None
+        )
+        reference = self._reference(target)
+        if reference is None:
+            return
+        if len(self.mounts) >= MAX_MOUNTS_PER_FILE:
+            self._warn(f"{self.file_path} has too many include_router calls, so some are left out")
+            return
+        prefix = self._read_prefix(call, "Mount", self._get_name_or_attr(target))
+        self.mounts.append(Mount(self._reference(call.func.value), reference, prefix))
+
+    def _record_mounts_in_loop(self, node: ast.For) -> None:
+        """Remember the mounts in `for r in routers:`, where routers is a plain list."""
+        body = [item for item in node.body if self._is_mount(item)]
+        if not body or not isinstance(node.target, ast.Name):
+            return
+        routers: Any = ()
+        if isinstance(node.iter, (ast.List, ast.Tuple)):
+            routers = self._references(node.iter)
+        elif isinstance(node.iter, ast.Name):
+            routers = self.names.get(node.iter.id)
+        if not isinstance(routers, tuple):
+            return
+        for router in routers:
+            full = len(self.mounts) >= MAX_MOUNTS_PER_FILE
+            self.names[node.target.id] = router
+            for item in body:
+                self._record_mount(item)
+            if full:
+                break  # The warning is given by now
+
+    def _is_mount(self, node: Any) -> bool:
+        return (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr == "include_router"
+        )
+
+    def _reference(self, node: Any) -> Optional[Reference]:
+        """Return the router or import that `name` or `module.name` stands for at this line."""
+        first, *rest = self._get_name_or_attr(node).split(".")
+        value = self.names.get(first)
+        if isinstance(value, ImportedName):
+            return ImportedName(value.folder, value.parts + tuple(rest), value.relative)
+        return value if isinstance(value, Router) and not rest else None
+
+    def _references(self, node: Any) -> Tuple[Reference, ...]:
+        found = (self._reference(item) for item in node.elts)
+        return tuple(reference for reference in found if reference is not None)
+
+    def _read_prefix(self, call: ast.Call, kind: str, name: str) -> str:
+        """Return the prefix argument of a call. One that is not a plain string gives a warning."""
+        for kw in call.keywords:
+            if kw.arg != "prefix":
+                continue
+            if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                return kw.value.value
+            self._warn(
+                f"{kind} prefix in {self.file_path}:{call.lineno} is not a plain "
+                f"string, so the routes of '{name}' are listed without it"
+            )
+        return ""
+
+    def _warn(self, message: str) -> None:
+        if message not in self._warned:
+            self._warned.add(message)
+            self.warnings.append(message)
 
     def _extract_route(self, node: Any) -> None:
         """Inspect decorators to determine if a function is a FastAPI route."""
@@ -156,7 +259,7 @@ class PythonParser:
             if not route_info:
                 continue
 
-            method, path, resp_model_name = route_info
+            method, path, resp_model_name, router = route_info
             params = self._extract_parameters(node)
             loc = SourceLocation(
                 file_path=self.file_path,
@@ -187,9 +290,12 @@ class PythonParser:
                 docstring=docstring,
             )
             self.routes.append(route_contract)
+            self.route_routers.append(router)
 
-    def _inspect_route_decorator(self, decorator: Any) -> Optional[Tuple[HTTPMethod, str, Optional[str]]]:
-        """Extract HTTP method, route path, and response_model from decorator."""
+    def _inspect_route_decorator(
+        self, decorator: Any
+    ) -> Optional[Tuple[HTTPMethod, str, Optional[str], Optional[Router]]]:
+        """Extract HTTP method, route path, response_model and router from decorator."""
         if not isinstance(decorator, ast.Call):
             return None
 
@@ -251,13 +357,14 @@ class PythonParser:
         if path is None:
             return None
 
+        router: Optional[Router] = None
         if isinstance(func_expr, ast.Attribute) and isinstance(func_expr.value, ast.Name):
-            path = self.router_prefixes.get(func_expr.value.id, "") + path
+            value = self.names.get(func_expr.value.id)
+            if isinstance(value, Router):
+                router = value
+                path = router.prefix + path
 
-        if not path:
-            return None
-
-        return method, path, resp_model_name
+        return method, path, resp_model_name, router
 
     def _extract_parameters(self, func_node: Any) -> List[ParameterContract]:
         """Extract function arguments and their annotations."""
